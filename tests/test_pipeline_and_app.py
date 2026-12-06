@@ -1,0 +1,176 @@
+"""Automated tests for WFDB integrity, preprocessing parity, BLE framing, splits, safety, and FastAPI."""
+
+import asyncio
+from pathlib import Path
+import httpx
+import numpy as np
+import pytest
+
+from backend.app import app
+from backend.ble_manager import BLEManager
+from backend.ecg_stream import ECGStreamBuffer, decode_ble_packet, encode_ble_packet
+from backend.model_inference import ModelInferenceEngine
+from backend.pacemaker_simulator import PacemakerSimulator
+from backend.serial_manager import parse_serial_ecg_line
+from ml.config import DATA_DIR, DEFAULT_PREPROCESSING, UNCERTAIN_LABEL
+from ml.datasets import resolve_subject_id
+from ml.preprocessing import SQIResult, ad8232_adc_to_mv, compute_sqi, preprocess_window, resample_signal
+from ml.splits import assert_no_patient_leakage, create_patient_wise_splits
+from ml.wfdb_loader import LoadedWFDBRecord, label_window_from_record
+
+
+def _synthetic_clean_ecg(fs: float = 250.0, seconds: float = 5.0, hr_bpm: float = 70.0) -> np.ndarray:
+    n = int(round(fs * seconds))
+    t = np.arange(n) / fs
+    sig = 0.02 * np.sin(2.0 * np.pi * 0.25 * t)
+    period = 60.0 / hr_bpm
+    beat_t = 0.4
+    while beat_t < seconds - 0.2:
+        sig += 1.2 * np.exp(-0.5 * ((t - beat_t) / 0.014) ** 2)
+        sig -= 0.25 * np.exp(-0.5 * ((t - (beat_t + 0.03)) / 0.012) ** 2)
+        sig += 0.22 * np.exp(-0.5 * ((t - (beat_t + 0.20)) / 0.045) ** 2)
+        beat_t += period
+    return sig
+
+
+def test_ad8232_adc_conversion_and_resampling():
+    mid = ad8232_adc_to_mv([2047.5])
+    assert abs(mid[0]) < 1e-3
+    for orig_fs in (128, 250, 300, 360):
+        sig = _synthetic_clean_ecg(fs=orig_fs, seconds=5.0)
+        res = resample_signal(sig, orig_fs=orig_fs, target_fs=250.0)
+        assert res.size == 1250
+
+
+def test_sqi_gates_lead_off_flatline_and_clean():
+    clean = _synthetic_clean_ecg(fs=250.0, seconds=5.0)
+    _, _, sqi_clean = preprocess_window(clean, orig_fs=250.0)
+    assert sqi_clean.is_acceptable
+    assert sqi_clean.score >= DEFAULT_PREPROCESSING.min_sqi_score
+
+    _, _, sqi_lo = preprocess_window(clean, orig_fs=250.0, lead_off=True)
+    assert not sqi_lo.is_acceptable
+    assert sqi_lo.score == 0.0
+
+    flat = np.zeros(1250, dtype=np.float64)
+    _, _, sqi_flat = preprocess_window(flat, orig_fs=250.0)
+    assert not sqi_flat.is_acceptable
+
+
+def test_ble_packet_roundtrip_and_packet_loss_guard():
+    adc = np.linspace(1800, 2300, 25, dtype=np.int16)
+    pkt = encode_ble_packet(seq_num=10, timestamp_ms=400, samples=adc, lead_off_plus=False, is_adc_12bit=True)
+    dec = decode_ble_packet(pkt)
+    assert dec.seq_num == 10
+    assert dec.timestamp_ms == 400
+    assert not dec.lead_off
+    assert dec.samples_raw.size == 25
+
+    buf = ECGStreamBuffer(orig_fs=250.0)
+    buf.ingest_packet(pkt)
+    # Skip seq 11..15 (5 missing packets = 125 samples)
+    pkt_gap = encode_ble_packet(seq_num=16, timestamp_ms=640, samples=adc, is_adc_12bit=True)
+    buf.ingest_packet(pkt_gap)
+    st = buf.get_status()
+    assert st["packets_lost"] == 5
+
+    # Corrupted stream window must NOT be classified reliably
+    engine = ModelInferenceEngine()
+    sqi_ok = SQIResult(score=0.95, is_acceptable=True, reasons=[], metrics={})
+    pred = engine.predict_window(np.zeros(1250), sqi=sqi_ok, is_corrupted_window=True, missing_ratio=0.12)
+    assert pred["predicted_class"] == UNCERTAIN_LABEL
+    assert pred["is_uncertain"] is True
+
+
+def test_patient_wise_splits_prevent_leakage():
+    assert resolve_subject_id("mitdb", "201") == resolve_subject_id("mitdb", "202")
+    subjects = [f"s{i}" for i in range(12) for _ in range(4)]
+    labels = (["normal_rhythm"] * 24) + (["atrial_fibrillation"] * 12) + (["pvc"] * 12)
+    datasets = ["mitdb"] * 48
+    records = [f"rec{i}" for i in range(12) for _ in range(4)]
+    manifest = create_patient_wise_splits(subjects, labels, datasets, records, output_path=None)
+    assert_no_patient_leakage(manifest["subject_to_split"])
+    assert manifest["total_subjects"] == 12
+
+
+def test_wfdb_loader_does_not_invent_missing_afdb_beat_labels():
+    rec = LoadedWFDBRecord(
+        dataset_id="afdb",
+        record_name="04015",
+        subject_id="afdb:04015",
+        fs=250.0,
+        channel_index=0,
+        channel_name="ECG1",
+        all_channels=["ECG1", "ECG2"],
+        units="mV",
+        signal=np.zeros(2500),
+        beat_samples=np.array([], dtype=np.int64),
+        beat_symbols=[],
+        rhythm_transitions=[],
+        noise_samples=[],
+        annotation_extension="atr",
+    )
+    s1, s2, prov = label_window_from_record(rec, 0, 1250)
+    assert s1 is None
+    assert s2 is None
+    assert "no_verified" in prov
+
+
+def test_pacemaker_simulator_strictly_simulation_only():
+    pm = PacemakerSimulator()
+    assert pm.BANNER == "SIMULATION ONLY — NOT CONNECTED TO A MEDICAL PACEMAKER"
+    with pytest.raises(ValueError):
+        pm.trigger_demo_event()
+    st = pm.set_enabled(True)
+    assert st["status"] == "No simulated event"
+    assert st["hardware_control_capable"] is False
+    st2 = pm.trigger_demo_event("Test marker")
+    assert st2["status"] == "Simulated pacing event"
+    assert st2["events"][0]["synthetic_only"] is True
+
+
+def test_fastapi_endpoints():
+    async def _run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            r_health = await client.get("/api/health")
+            assert r_health.status_code == 200
+            assert r_health.json()["status"] == "ok"
+
+            r_root = await client.get("/")
+            assert r_root.status_code == 200
+            assert "CardioScreen Lab" in r_root.text
+
+            r_ov = await client.get("/api/overview")
+            assert r_ov.status_code == 200
+
+            r_cat = await client.get("/api/datasets/catalog")
+            assert r_cat.status_code == 200
+            assert len(r_cat.json()["physionet_datasets"]) == 6
+
+            r_pm = await client.post("/api/pacemaker-sim/toggle", json={"enabled": True})
+            assert r_pm.status_code == 200
+            assert r_pm.json()["hardware_control_capable"] is False
+
+            r_serial = await client.get("/api/serial/ports")
+            assert r_serial.status_code == 200
+            assert "ports" in r_serial.json()
+
+    asyncio.run(_run())
+
+
+def test_serial_ecg_line_parser_and_stream():
+    assert parse_serial_ecg_line("ECG,1200,2150,0,0") == (2150.0, False)
+    assert parse_serial_ecg_line("ECG,1204,2048,1,0") == (2048.0, True)
+    assert parse_serial_ecg_line("2088") == (2088.0, False)
+    assert parse_serial_ecg_line("2048,0,1") == (2048.0, True)
+    assert parse_serial_ecg_line("# comment") is None
+
+    buf = ECGStreamBuffer(orig_fs=250.0)
+    ecg_mv = _synthetic_clean_ecg(fs=250.0, seconds=5.0)
+    adc_vals = np.clip((ecg_mv * 1100.0 / 1000.0 + 1.65) / 3.3 * 4095.0, 0, 4095)
+    buf.ingest_samples(ad8232_adc_to_mv(adc_vals), lead_off=False, raw_adc=adc_vals)
+    win = buf.pop_ready_window()
+    assert win is not None
+    assert not win["lead_off"]
+    assert not win["is_corrupted_window"]

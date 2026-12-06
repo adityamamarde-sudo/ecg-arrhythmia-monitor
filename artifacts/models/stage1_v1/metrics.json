@@ -1,0 +1,285 @@
+{
+  "model_version": "stage1_v1",
+  "trained_at_utc": "2026-12-06T12:29:00.758117+00:00",
+  "estimator_name": "random_forest_balanced",
+  "calibration_applied": false,
+  "validation_macro_f1_by_candidate": {
+    "extra_trees_balanced": 0.4259,
+    "random_forest_balanced": 0.4538,
+    "hist_gb": 0.4021
+  },
+  "classes_trained": [
+    "atrial_fibrillation",
+    "noisy_signal",
+    "normal_rhythm",
+    "other_abnormal",
+    "pvc",
+    "sv_ectopic"
+  ],
+  "missing_stage1_classes_in_training": [],
+  "split_summary": {
+    "train": {
+      "subject_count": 51,
+      "window_count": 28953,
+      "class_distribution": {
+        "normal_rhythm": 16763,
+        "atrial_fibrillation": 2216,
+        "pvc": 3177,
+        "sv_ectopic": 636,
+        "other_abnormal": 4821,
+        "noisy_signal": 1340
+      }
+    },
+    "val": {
+      "subject_count": 19,
+      "window_count": 10837,
+      "class_distribution": {
+        "normal_rhythm": 7959,
+        "atrial_fibrillation": 751,
+        "pvc": 813,
+        "sv_ectopic": 114,
+        "other_abnormal": 858,
+        "noisy_signal": 342
+      }
+    },
+    "test": {
+      "subject_count": 17,
+      "window_count": 9410,
+      "class_distribution": {
+        "normal_rhythm": 5796,
+        "atrial_fibrillation": 759,
+        "pvc": 960,
+        "sv_ectopic": 225,
+        "other_abnormal": 1275,
+        "noisy_signal": 395
+      }
+    }
+  },
+  "collection_metadata": {
+    "dataset_window_counts": {
+      "mitdb": 34560,
+      "afdb": 2880,
+      "challenge2017": 246,
+      "vfdb": 4320,
+      "svdb": 4314,
+      "nsrdb": 2880
+    },
+    "provenance_counts": {
+      "wfdb_beat:normal": 25199,
+      "wfdb_beat:sv_ectopic": 975,
+      "wfdb_beat:pvc": 4950,
+      "wfdb_noise_marker": 1584,
+      "wfdb_beat:other_beat": 259,
+      "wfdb_rhythm:(P": 2587,
+      "wfdb_rhythm:(B": 1007,
+      "wfdb_rhythm:(T": 445,
+      "wfdb_rhythm:(SVTA": 93,
+      "wfdb_rhythm:(NOD": 139,
+      "wfdb_rhythm:(IVR": 59,
+      "wfdb_rhythm:(VT": 486,
+      "wfdb_rhythm:(AFIB": 3663,
+      "wfdb_rhythm:(AFL": 275,
+      "wfdb_rhythm:(VFL": 318,
+      "wfdb_rhythm:(N_no_beats": 1,
+      "wfdb_rhythm:(AB": 36,
+      "wfdb_rhythm:(PREX": 347,
+      "wfdb_rhythm:(SBR": 662,
+      "wfdb_rhythm:(N": 5174,
+      "challenge2017_reference:normal_rhythm": 67,
+      "challenge2017_reference:atrial_fibrillation": 63,
+      "challenge2017_reference:other_abnormal": 67,
+      "challenge2017_reference:noisy_signal": 49,
+      "wfdb_rhythm:(NOISE": 444,
+      "wfdb_rhythm:(VFIB": 149,
+      "wfdb_rhythm:(ASYS": 25,
+      "wfdb_rhythm:(NSR": 77
+    },
+    "skipped_records": []
+  },
+  "test_evaluation": {
+    "evaluation_split": "held_out_test",
+    "total_samples": 9410,
+    "classes_evaluated": [
+      "normal_rhythm",
+      "atrial_fibrillation",
+      "pvc",
+      "sv_ectopic",
+      "other_abnormal",
+      "noisy_signal"
+    ],
+    "classes_present_in_split": [
+      "normal_rhythm",
+      "atrial_fibrillation",
+      "pvc",
+      "sv_ectopic",
+      "other_abnormal",
+      "noisy_signal"
+    ],
+    "accuracy": 0.8145,
+    "balanced_accuracy": 0.5557,
+    "macro_f1_present_classes": 0.5713,
+    "weighted_f1": 0.8037,
+    "per_class": {
+      "normal_rhythm": {
+        "precision": 0.9069,
+        "recall": 0.971,
+        "f1_score": 0.9378,
+        "support": 5796
+      },
+      "atrial_fibrillation": {
+        "precision": 0.7007,
+        "recall": 0.7497,
+        "f1_score": 0.7244,
+        "support": 759
+      },
+      "pvc": {
+        "precision": 0.5294,
+        "recall": 0.5635,
+        "f1_score": 0.5459,
+        "support": 960
+      },
+      "sv_ectopic": {
+        "precision": 0.4,
+        "recall": 0.1067,
+        "f1_score": 0.1684,
+        "support": 225
+      },
+      "other_abnormal": {
+        "precision": 0.7883,
+        "recall": 0.6016,
+        "f1_score": 0.6824,
+        "support": 1275
+      },
+      "noisy_signal": {
+        "precision": 0.4006,
+        "recall": 0.3418,
+        "f1_score": 0.3689,
+        "support": 395
+      }
+    },
+    "confusion_matrix": {
+      "labels": [
+        "normal_rhythm",
+        "atrial_fibrillation",
+        "pvc",
+        "sv_ectopic",
+        "other_abnormal",
+        "noisy_signal"
+      ],
+      "matrix": [
+        [
+          5628,
+          33,
+          32,
+          5,
+          63,
+          35
+        ],
+        [
+          25,
+          569,
+          77,
+          30,
+          36,
+          22
+        ],
+        [
+          149,
+          101,
+          541,
+          0,
+          51,
+          118
+        ],
+        [
+          57,
+          71,
+          46,
+          24,
+          27,
+          0
+        ],
+        [
+          166,
+          25,
+          289,
+          1,
+          767,
+          27
+        ],
+        [
+          181,
+          13,
+          37,
+          0,
+          29,
+          135
+        ]
+      ]
+    },
+    "per_dataset_breakdown": {
+      "afdb": {
+        "samples": 720,
+        "accuracy": 0.9181,
+        "present_classes": [
+          "atrial_fibrillation",
+          "normal_rhythm"
+        ]
+      },
+      "challenge2017": {
+        "samples": 51,
+        "accuracy": 0.6471,
+        "present_classes": [
+          "atrial_fibrillation",
+          "noisy_signal",
+          "normal_rhythm"
+        ]
+      },
+      "mitdb": {
+        "samples": 6480,
+        "accuracy": 0.7836,
+        "present_classes": [
+          "atrial_fibrillation",
+          "noisy_signal",
+          "normal_rhythm",
+          "other_abnormal",
+          "pvc",
+          "sv_ectopic"
+        ]
+      },
+      "nsrdb": {
+        "samples": 720,
+        "accuracy": 0.9694,
+        "present_classes": [
+          "noisy_signal",
+          "normal_rhythm"
+        ]
+      },
+      "svdb": {
+        "samples": 719,
+        "accuracy": 0.8498,
+        "present_classes": [
+          "noisy_signal",
+          "normal_rhythm",
+          "other_abnormal",
+          "pvc",
+          "sv_ectopic"
+        ]
+      },
+      "vfdb": {
+        "samples": 720,
+        "accuracy": 0.8097,
+        "present_classes": [
+          "noisy_signal",
+          "normal_rhythm",
+          "other_abnormal"
+        ]
+      }
+    }
+  },
+  "limitations": [
+    "Research/educational single-lead ECG screening prototype; NOT clinically validated.",
+    "Performance depends on verified local PhysioNet records and may degrade under AD8232 motion noise or inverted electrode placement.",
+    "Uncertain, low-SQI, or out-of-distribution windows are routed to 'Unclassified \u2013 clinical review required'."
+  ]
+}

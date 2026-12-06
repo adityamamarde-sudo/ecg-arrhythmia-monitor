@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ECG Screening Research Console | ESP32 + AD8232</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
+
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Application Sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">ECG</div>
+        <div>
+          <p class="brand-title">CardioScreen Lab</p>
+          <p class="brand-sub">Single-Lead ESP32 + AD8232</p>
+        </div>
+      </div>
+
+      <nav aria-label="Primary">
+        <ul class="nav-list" role="tablist" aria-orientation="vertical">
+          <li><button type="button" class="nav-btn is-active" data-view="overview" role="tab" aria-selected="true">Overview</button></li>
+          <li><button type="button" class="nav-btn" data-view="dataset" role="tab" aria-selected="false">Dataset Mode</button></li>
+          <li><button type="button" class="nav-btn" data-view="realtime" role="tab" aria-selected="false">Real-Time Monitoring</button></li>
+          <li><button type="button" class="nav-btn" data-view="records" role="tab" aria-selected="false">Patient Records</button></li>
+          <li><button type="button" class="nav-btn" data-view="performance" role="tab" aria-selected="false">Model Performance</button></li>
+          <li><button type="button" class="nav-btn" data-view="pacemaker" role="tab" aria-selected="false">Pacemaker Simulation</button></li>
+          <li><button type="button" class="nav-btn" data-view="settings" role="tab" aria-selected="false">Settings / Device Connection</button></li>
+        </ul>
+      </nav>
+
+      <div class="sidebar-footer">
+        <p class="badge badge-neutral">Prototype v1.0</p>
+        <p class="sidebar-note">Educational / research screening prototype. Not a medical diagnostic or treatment device.</p>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <header class="topbar">
+        <div>
+          <h1 id="page-title" tabindex="-1">Overview Dashboard</h1>
+          <p id="page-subtitle" class="subtitle">Single-lead ECG monitoring, WFDB analysis &amp; screening telemetry</p>
+        </div>
+        <div class="topbar-status">
+          <span id="global-model-badge" class="badge badge-warn">Model: Checking...</span>
+          <span id="global-ble-badge" class="badge badge-neutral">BLE: Disconnected</span>
+        </div>
+      </header>
+
+      <div class="safety-banner" role="note">
+        <span aria-hidden="true">&#9888;</span>
+        <span><strong>Research Screening Prototype — Not for Diagnosis or Treatment.</strong> Single-lead ECG screening cannot diagnose myocardial infarction or replace clinical 12-lead evaluation.</span>
+      </div>
+
+      <div id="live-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+      <main id="main-content">
+        <!-- 1. OVERVIEW VIEW -->
+        <section id="view-overview" class="view-panel is-active" aria-label="Overview">
+          <div class="kpi-grid">
+            <article class="card kpi-card">
+              <h2 class="kpi-label">ESP32 Connection</h2>
+              <p id="ov-ble-state" class="kpi-value">Disconnected</p>
+              <p id="ov-ble-device" class="kpi-meta">No active device</p>
+            </article>
+            <article class="card kpi-card">
+              <h2 class="kpi-label">ECG Signal Quality</h2>
+              <p id="ov-sqi-score" class="kpi-value">--</p>
+              <p id="ov-sqi-note" class="kpi-meta">Awaiting window</p>
+            </article>
+            <article class="card kpi-card">
+              <h2 class="kpi-label">Recording State</h2>
+              <p id="ov-rec-state" class="kpi-value">Idle</p>
+              <p id="ov-rec-patient" class="kpi-meta">No active patient</p>
+            </article>
+            <article class="card kpi-card">
+              <h2 class="kpi-label">Estimated Heart Rate</h2>
+              <p id="ov-hr-bpm" class="kpi-value">-- bpm</p>
+              <p class="kpi-meta">250 Hz R-peak interval</p>
+            </article>
+            <article class="card kpi-card kpi-wide">
+              <h2 class="kpi-label">Latest Model Output</h2>
+              <p id="ov-model-pred" class="kpi-value">Awaiting ECG stream</p>
+              <p id="ov-model-conf" class="kpi-meta">Confidence: --</p>
+            </article>
+          </div>
+
+          <div class="split-grid">
+            <article class="card">
+              <div class="card-head">
+                <h2>Live ECG Waveform Preview (250 Hz Filtered)</h2>
+                <button type="button" class="btn btn-secondary" data-jump="realtime">Open Real-Time View</button>
+              </div>
+              <canvas id="ov-ecg-canvas" class="ecg-canvas" width="900" height="260" aria-label="Live single-lead ECG waveform chart"></canvas>
+              <p class="canvas-caption">Time axis: 0.2 s minor / 1.0 s major grid &middot; Amplitude axis: normalized / mV</p>
+            </article>
+
+            <article class="card">
+              <h2>ESP32 + AD8232 Device Telemetry</h2>
+              <dl class="meta-list">
+                <dt>Device ID</dt><dd id="ov-dev-id">--</dd>
+                <dt>Stream Mode</dt><dd id="ov-dev-mode">None</dd>
+                <dt>Sampling Rate</dt><dd id="ov-dev-fs">250 Hz</dd>
+                <dt>Packets Received / Lost</dt><dd id="ov-dev-pkts">0 / 0 (0%)</dd>
+                <dt>Lead Status</dt><dd id="ov-dev-lead">Unknown</dd>
+              </dl>
+              <h3>Stream Warnings</h3>
+              <ul id="ov-stream-warnings" class="compact-list">
+                <li class="muted">No packet-loss or sequence warnings.</li>
+              </ul>
+            </article>
+          </div>
+
+          <div class="split-grid">
+            <article class="card">
+              <h2>Recent Screening Events</h2>
+              <div tabindex="0" role="region" aria-labelledby="ov-alerts-cap" class="table-wrapper">
+                <table>
+                  <caption id="ov-alerts-cap">Recent timestamped screening alerts</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Time</th>
+                      <th scope="col">Severity</th>
+                      <th scope="col">Alert</th>
+                      <th scope="col">SQI</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ov-alerts-body">
+                    <tr><td colspan="4" class="muted">No screening events recorded yet.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+
+            <article class="card">
+              <h2>Recent Saved Recordings</h2>
+              <div tabindex="0" role="region" aria-labelledby="ov-recs-cap" class="table-wrapper">
+                <table>
+                  <caption id="ov-recs-cap">Saved patient monitoring sessions</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Patient ID</th>
+                      <th scope="col">Duration</th>
+                      <th scope="col">Dominant Pattern</th>
+                      <th scope="col">Device</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ov-recs-body">
+                    <tr><td colspan="4" class="muted">No saved recordings yet.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 2. DATASET MODE VIEW -->
+        <section id="view-dataset" class="view-panel" aria-label="Dataset Mode" hidden>
+          <article class="card">
+            <h2>Load WFDB Recording, AD8232 Capture, or Upload File</h2>
+            <div class="form-grid">
+              <div class="field">
+                <label for="ds-select">PhysioNet Dataset</label>
+                <select id="ds-select"></select>
+              </div>
+              <div class="field">
+                <label for="ds-record-select">Record Identifier</label>
+                <select id="ds-record-select"></select>
+              </div>
+              <div class="field">
+                <label for="ds-start-sec">Start Offset (sec)</label>
+                <input id="ds-start-sec" type="number" min="0" step="5" value="0">
+              </div>
+              <div class="field">
+                <label for="ds-duration-sec">Window Duration (sec)</label>
+                <input id="ds-duration-sec" type="number" min="5" max="120" step="5" value="20">
+              </div>
+            </div>
+            <div class="action-row">
+              <label class="checkbox-inline" for="ds-invert">
+                <input id="ds-invert" type="checkbox">
+                <span>Invert lead polarity</span>
+              </label>
+              <button id="ds-run-btn" type="button" class="btn btn-primary">Run Analysis</button>
+              <button id="ds-export-btn" type="button" class="btn btn-secondary" disabled>Download Report (JSON)</button>
+            </div>
+
+            <hr class="divider">
+
+            <div class="upload-row">
+              <form id="ds-upload-form" class="inline-form">
+                <label for="ds-file-input">Upload CSV / JSON ECG Capture:</label>
+                <input id="ds-file-input" type="file" accept=".csv,.json">
+                <button type="submit" class="btn btn-secondary">Analyze Upload</button>
+              </form>
+              <div class="inline-form">
+                <label for="ds-ad8232-select">Or Local AD8232 Capture:</label>
+                <select id="ds-ad8232-select"></select>
+                <button id="ds-ad8232-btn" type="button" class="btn btn-secondary">Analyze AD8232 File</button>
+              </div>
+            </div>
+          </article>
+
+          <div class="split-grid">
+            <article class="card">
+              <h2>Recording Metadata &amp; Beat Summary</h2>
+              <dl class="meta-list" id="ds-meta-list">
+                <dt>Source</dt><dd id="ds-meta-source">--</dd>
+                <dt>Selected Lead / Channel</dt><dd id="ds-meta-channel">--</dd>
+                <dt>Sampling Rate (Orig &rarr; Model)</dt><dd id="ds-meta-fs">--</dd>
+                <dt>Duration</dt><dd id="ds-meta-dur">--</dd>
+                <dt>Detected R-Peaks / HR</dt><dd id="ds-meta-hr">--</dd>
+                <dt>Verified Record Label</dt><dd id="ds-meta-label">--</dd>
+              </dl>
+            </article>
+
+            <article class="card">
+              <h2>Stage 1 / Stage 2 Screening Results</h2>
+              <div id="ds-results-summary" class="results-box">
+                <p class="muted">Select a PhysioNet record or upload a file and click <strong>Run Analysis</strong>.</p>
+              </div>
+            </article>
+          </div>
+
+          <article class="card">
+            <div class="card-head">
+              <h2>Raw vs. Filtered Waveform &amp; R-Peak Markers</h2>
+              <span id="ds-plot-legend" class="muted">Teal: 250 Hz bandpass+notch filtered &middot; Amber dots: Detected R-peaks &middot; Dashed ticks: WFDB annotations</span>
+            </div>
+            <canvas id="ds-raw-canvas" class="ecg-canvas" width="1100" height="200" aria-label="Raw ECG signal waveform"></canvas>
+            <canvas id="ds-filt-canvas" class="ecg-canvas" width="1100" height="240" aria-label="Filtered ECG waveform with R-peak markers"></canvas>
+          </article>
+
+          <article class="card">
+            <h2>Window-by-Window Predictions</h2>
+            <div tabindex="0" role="region" aria-labelledby="ds-win-cap" class="table-wrapper">
+              <table>
+                <caption id="ds-win-cap">5-second sliding window classifications</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Window (s)</th>
+                    <th scope="col">Predicted Class</th>
+                    <th scope="col">Confidence</th>
+                    <th scope="col">SQI</th>
+                    <th scope="col">HR (bpm)</th>
+                    <th scope="col">Notes</th>
+                  </tr>
+                </thead>
+                <tbody id="ds-win-body">
+                  <tr><td colspan="6" class="muted">No windows analyzed yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 3. REAL-TIME MONITORING VIEW -->
+        <section id="view-realtime" class="view-panel" aria-label="Real-Time Monitoring" hidden>
+          <div class="split-grid">
+            <article class="card">
+              <h2>1. Patient Selection</h2>
+              <div class="inline-form">
+                <label for="rt-patient-select">Active Patient:</label>
+                <select id="rt-patient-select"></select>
+                <button id="rt-new-patient-btn" type="button" class="btn btn-secondary">New Patient</button>
+              </div>
+              <p id="rt-patient-hint" class="muted">Select or register a unique patient ID before starting a recording session.</p>
+            </article>
+
+            <article class="card">
+              <h2>2. Connect ESP32 (USB Serial or BLE) / Replay</h2>
+              <div class="action-row">
+                <button id="rt-serial-refresh-btn" type="button" class="btn btn-secondary">Refresh COM Ports</button>
+                <select id="rt-serial-ports" aria-label="ESP32 USB Serial COM Port">
+                  <option value="">-- Click Refresh COM Ports --</option>
+                </select>
+                <label for="rt-serial-baud" class="visually-hidden">Baud Rate</label>
+                <input id="rt-serial-baud" type="number" value="115200" min="9600" max="921600" step="100" style="width:105px" aria-label="Serial baud rate">
+                <button id="rt-serial-connect-btn" type="button" class="btn btn-primary">Connect USB Serial</button>
+                <button id="rt-serial-disconnect-btn" type="button" class="btn btn-danger">Disconnect</button>
+              </div>
+              <div class="action-row mt-sm">
+                <button id="rt-ble-scan-btn" type="button" class="btn btn-secondary">Scan BLE</button>
+                <select id="rt-ble-devices" aria-label="Discovered BLE devices">
+                  <option value="">-- Scan for ESP32 BLE devices --</option>
+                </select>
+                <button id="rt-ble-connect-btn" type="button" class="btn btn-secondary">Connect BLE</button>
+              </div>
+              <div class="inline-form mt-sm">
+                <label for="rt-replay-select">Safe Hardware-Free Test Replay:</label>
+                <select id="rt-replay-select"></select>
+                <button id="rt-replay-btn" type="button" class="btn btn-secondary">Start Replay Stream</button>
+              </div>
+              <p class="safety-note">
+                <strong>Chest Electrode &amp; Isolation Safety:</strong> Place RA (right upper chest), LA (left upper chest), LL (lower left abdomen/ribcage).
+                If connecting ESP32 to your laptop over USB, <strong>unplug the laptop AC charger (run on battery)</strong> or use an isolated USB adapter.
+              </p>
+            </article>
+          </div>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>3. Live Single-Lead ECG Monitor</h2>
+                <p class="muted">
+                  State: <strong id="rt-rec-status">Idle</strong> &middot;
+                  Elapsed: <strong id="rt-elapsed">0.0 s</strong> &middot;
+                  HR: <strong id="rt-hr">-- bpm</strong> &middot;
+                  SQI: <strong id="rt-sqi">--</strong> &middot;
+                  Lead: <strong id="rt-lead-status">--</strong>
+                </p>
+              </div>
+              <div class="action-row">
+                <label class="checkbox-inline" for="rt-invert">
+                  <input id="rt-invert" type="checkbox">
+                  <span>Invert Lead</span>
+                </label>
+                <button id="rt-start-rec-btn" type="button" class="btn btn-primary">Start Recording</button>
+                <button id="rt-pause-rec-btn" type="button" class="btn btn-secondary">Pause</button>
+                <button id="rt-stop-rec-btn" type="button" class="btn btn-danger">Stop &amp; Save Session</button>
+                <button id="rt-save-ad8232-btn" type="button" class="btn btn-secondary">Save AD8232 Validation File</button>
+              </div>
+            </div>
+            <canvas id="rt-ecg-canvas" class="ecg-canvas" width="1100" height="290" aria-label="Scrolling live ECG waveform monitor"></canvas>
+            <div id="rt-pred-bar" class="results-box mt-sm">
+              <p class="muted">Waiting for 5-second window to complete inference...</p>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <h2>Timestamped Screening Alerts</h2>
+              <button id="rt-clear-alerts-btn" type="button" class="btn btn-secondary">Clear Alerts</button>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="rt-alerts-cap" class="table-wrapper">
+              <table>
+                <caption id="rt-alerts-cap">Real-time screening event timeline</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Time</th>
+                    <th scope="col">Elapsed</th>
+                    <th scope="col">Alert Title</th>
+                    <th scope="col">Details</th>
+                    <th scope="col">Confidence / SQI</th>
+                  </tr>
+                </thead>
+                <tbody id="rt-alerts-body">
+                  <tr><td colspan="5" class="muted">No alerts generated.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 4. PATIENT RECORDS VIEW -->
+        <section id="view-records" class="view-panel" aria-label="Patient Records" hidden>
+          <article class="card">
+            <div class="card-head">
+              <h2>Registered Research Profiles &amp; Saved Sessions</h2>
+              <button id="pr-new-patient-btn" type="button" class="btn btn-primary">Register Patient</button>
+            </div>
+            <search class="inline-form mb-sm">
+              <label for="pr-search">Filter by Patient ID or Alias:</label>
+              <input id="pr-search" type="search" placeholder="e.g. PT-001">
+              <button id="pr-refresh-btn" type="button" class="btn btn-secondary">Refresh</button>
+            </search>
+            <div tabindex="0" role="region" aria-labelledby="pr-patients-cap" class="table-wrapper">
+              <table>
+                <caption id="pr-patients-cap">Minimal patient registry (avoiding unnecessary personal information)</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Patient ID</th>
+                    <th scope="col">Alias</th>
+                    <th scope="col">Age Group</th>
+                    <th scope="col">Consent</th>
+                    <th scope="col">Notes</th>
+                  </tr>
+                </thead>
+                <tbody id="pr-patients-body"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="card">
+            <h2>Saved Recording Sessions</h2>
+            <div tabindex="0" role="region" aria-labelledby="pr-sessions-cap" class="table-wrapper">
+              <table>
+                <caption id="pr-sessions-cap">Saved real-time ECG monitoring sessions</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Session ID</th>
+                    <th scope="col">Patient</th>
+                    <th scope="col">Duration</th>
+                    <th scope="col">Device / Mode</th>
+                    <th scope="col">Dominant Pattern</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="pr-sessions-body"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 5. MODEL PERFORMANCE VIEW -->
+        <section id="view-performance" class="view-panel" aria-label="Model Performance" hidden>
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>Stage 1 Held-Out Patient-Wise Test Evaluation</h2>
+                <p id="mp-summary-meta" class="muted">Loading model evaluation metrics...</p>
+              </div>
+              <button id="mp-refresh-btn" type="button" class="btn btn-secondary">Reload Metrics</button>
+            </div>
+            <div id="mp-metrics-container"></div>
+          </article>
+
+          <article class="card">
+            <h2>PhysioNet Dataset Audit (Verified Channels &amp; Labels)</h2>
+            <p class="muted">Inspects actual WFDB headers and annotations on disk. Missing labels are never invented.</p>
+            <div tabindex="0" role="region" aria-labelledby="mp-audit-cap" class="table-wrapper">
+              <table>
+                <caption id="mp-audit-cap">Audited PhysioNet datasets and verified label support</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Dataset</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Records</th>
+                    <th scope="col">Fs (Hz)</th>
+                    <th scope="col">Channels</th>
+                    <th scope="col">Verified Stage 1 Classes</th>
+                    <th scope="col">Scope / Limitations</th>
+                  </tr>
+                </thead>
+                <tbody id="mp-audit-body"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <div class="split-grid">
+            <article class="card">
+              <h2>Modular Stage 2 Rhythm Classifier Registry</h2>
+              <div tabindex="0" role="region" aria-labelledby="mp-stage2-cap" class="table-wrapper">
+                <table>
+                  <caption id="mp-stage2-cap">Extensible Stage 2 arrhythmia heads</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Target Rhythm</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Verified Sources</th>
+                      <th scope="col">Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody id="mp-stage2-body"></tbody>
+                </table>
+              </div>
+            </article>
+
+            <article class="card">
+              <div class="card-head">
+                <h2>AD8232 Hardware Validation</h2>
+                <button id="mp-run-hw-val-btn" type="button" class="btn btn-secondary">Run Hardware Validation</button>
+              </div>
+              <div id="mp-hw-val-box" class="results-box"></div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 6. PACEMAKER SIMULATION VIEW -->
+        <section id="view-pacemaker" class="view-panel" aria-label="Pacemaker Simulation" hidden>
+          <div class="pacemaker-banner" role="alert">
+            <span aria-hidden="true">&#9888;</span>
+            <strong>SIMULATION ONLY — NOT CONNECTED TO A MEDICAL PACEMAKER</strong>
+          </div>
+
+          <article class="card">
+            <h2>Pacemaker Connection (Simulation Only)</h2>
+            <p class="muted">
+              No electrical stimulation is generated or delivered. This panel does not communicate with or control an implanted pacemaker.
+              Real pacemakers independently sense cardiac activity and make pacing decisions using their own validated implanted circuitry.
+            </p>
+            <div class="action-row mt-sm">
+              <button id="pm-toggle-btn" type="button" class="btn btn-secondary" aria-pressed="false">Enable Pacing Simulation</button>
+              <button id="pm-trigger-btn" type="button" class="btn btn-primary" disabled>Trigger Synthetic Demo Event</button>
+              <span id="pm-status-badge" class="badge badge-neutral">Simulation disabled</span>
+            </div>
+
+            <h3 class="mt-md">Separate Simulated Visual Pulse Timeline (Synthetic Demo Data Only)</h3>
+            <canvas id="pm-timeline-canvas" class="ecg-canvas" width="1000" height="140" aria-label="Simulated pacing event visual timeline"></canvas>
+          </article>
+
+          <article class="card">
+            <h2>Simulated Event Log</h2>
+            <ul id="pm-event-log" class="compact-list">
+              <li class="muted">No simulated event shown.</li>
+            </ul>
+          </article>
+        </section>
+
+        <!-- 7. SETTINGS / DEVICE CONNECTION VIEW -->
+        <section id="view-settings" class="view-panel" aria-label="Settings and Device Connection" hidden>
+          <div class="split-grid">
+            <article class="card">
+              <h2>Preprocessing &amp; Lead Settings</h2>
+              <form id="settings-form" class="stacked-form">
+                <div class="field">
+                  <label for="set-notch">Mains Notch Filter</label>
+                  <select id="set-notch">
+                    <option value="50">50 Hz (India / Europe / Asia)</option>
+                    <option value="60">60 Hz (North America)</option>
+                    <option value="0">Disabled</option>
+                  </select>
+                </div>
+                <label class="checkbox-inline" for="set-invert">
+                  <input id="set-invert" type="checkbox">
+                  <span>Invert Single-Lead Polarity (for swapped RA/LA electrodes)</span>
+                </label>
+                <button type="submit" class="btn btn-primary">Save Settings</button>
+              </form>
+            </article>
+
+            <article class="card">
+              <h2>ESP32 + AD8232 BLE GATT &amp; Hardware Safety</h2>
+              <dl class="meta-list">
+                <dt>Service UUID</dt><dd><code>4fafc201-1fb5-459e-8fcc-c5c9c331914b</code></dd>
+                <dt>ECG Stream Char</dt><dd><code>beb5483e-36e1-4688-b7f5-ea07361b26a8</code></dd>
+                <dt>Status Char</dt><dd><code>6e400003-b5a3-f393-e0a9-e50e24dcca9e</code></dd>
+                <dt>Packet Format</dt><dd><code>&lt;IIBB</code> (seq, ms, flags, count) + <code>N * int16</code></dd>
+                <dt>Signal Path</dt><dd>RA / LA / LL &rarr; AD8232 &rarr; ESP32 ADC (0&ndash;3.3 V) &rarr; BLE</dd>
+              </dl>
+              <p class="safety-note">
+                <strong>Human Safety Rule:</strong> Always use battery-powered, isolated equipment for human-connected AD8232 testing. Never connect a person to mains-powered or unisolated hardware.
+              </p>
+            </article>
+          </div>
+        </section>
+      </main>
+
+      <footer class="app-footer">
+        <span>CardioScreen Lab &middot; Single-Lead ECG Research Screening Prototype</span>
+        <span>Offline ML Training &middot; Patient-Wise Evaluation &middot; Not Clinically Validated</span>
+      </footer>
+    </div>
+  </div>
+
+  <!-- MODAL: NEW PATIENT -->
+  <dialog id="patient-dialog" aria-labelledby="patient-dialog-title">
+    <form id="patient-form" class="dialog-form">
+      <div class="card-head">
+        <h2 id="patient-dialog-title">Register Research Patient Profile</h2>
+        <button type="button" id="patient-dialog-close" class="btn btn-secondary">Close</button>
+      </div>
+      <p class="muted">Collect only necessary de-identified research details.</p>
+      <div class="field">
+        <label for="dlg-pid">Unique Patient ID</label>
+        <input id="dlg-pid" type="text" required placeholder="e.g. PT-001">
+      </div>
+      <div class="field">
+        <label for="dlg-alias">Display Alias / Code</label>
+        <input id="dlg-alias" type="text" placeholder="e.g. Subject Alpha">
+      </div>
+      <div class="field">
+        <label for="dlg-age">Age Group</label>
+        <select id="dlg-age">
+          <option value="unspecified">Unspecified</option>
+          <option value="18-39">18-39</option>
+          <option value="40-59">40-59</option>
+          <option value="60+">60+</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="dlg-notes">Session Notes (non-PII)</label>
+        <input id="dlg-notes" type="text" placeholder="e.g. Resting single-lead RA/LA/LL">
+      </div>
+      <div class="action-row">
+        <button type="submit" class="btn btn-primary">Save Patient</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: RECORDING INSPECTOR -->
+  <dialog id="recording-dialog" class="dialog-wide" aria-labelledby="rec-dialog-title">
+    <div class="card-head">
+      <h2 id="rec-dialog-title">Saved Session Details</h2>
+      <button type="button" id="rec-dialog-close" class="btn btn-secondary">Close</button>
+    </div>
+    <div id="rec-dialog-meta" class="meta-summary"></div>
+    <canvas id="rec-dialog-canvas" class="ecg-canvas" width="900" height="220" aria-label="Saved recording ECG waveform"></canvas>
+    <div class="action-row mt-sm">
+      <button type="button" id="rec-dialog-export" class="btn btn-secondary">Export JSON</button>
+    </div>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

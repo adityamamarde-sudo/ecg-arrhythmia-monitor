@@ -1,0 +1,387 @@
+{
+  "generated_at_utc": "2026-12-06T12:23:33.479073+00:00",
+  "data_root": "C:\\Users\\DELL\\.gemini\\antigravity\\scratch\\ecg-arrhythmia-monitor\\data\\physionet",
+  "datasets_available_count": 6,
+  "datasets_total_count": 6,
+  "total_local_records": 88,
+  "datasets": {
+    "mitdb": {
+      "dataset_id": "mitdb",
+      "name": "MIT-BIH Arrhythmia Database",
+      "physionet_url": "https://physionet.org/content/mitdb/1.0.0/",
+      "status": "verified_local",
+      "local_dir": "C:\\Users\\DELL\\.gemini\\antigravity\\scratch\\ecg-arrhythmia-monitor\\data\\physionet\\mitdb",
+      "record_count": 48,
+      "records": [
+        "100",
+        "101",
+        "102",
+        "103",
+        "104",
+        "105",
+        "106",
+        "107",
+        "108",
+        "109",
+        "111",
+        "112",
+        "113",
+        "114",
+        "115",
+        "116",
+        "117",
+        "118",
+        "119",
+        "121",
+        "122",
+        "123",
+        "124",
+        "200",
+        "201",
+        "202",
+        "203",
+        "205",
+        "207",
+        "208",
+        "209",
+        "210",
+        "212",
+        "213",
+        "214",
+        "215",
+        "217",
+        "219",
+        "220",
+        "221",
+        "222",
+        "223",
+        "228",
+        "230",
+        "231",
+        "232",
+        "233",
+        "234"
+      ],
+      "annotation_extensions_found": {
+        "atr": 48
+      },
+      "verified_sampling_rates_hz": [
+        360.0
+      ],
+      "verified_channels": {
+        "MLII, V5": 2,
+        "MLII, V1": 40,
+        "V5, V2": 2,
+        "MLII, V2": 2,
+        "V5, MLII": 1,
+        "MLII, V4": 1
+      },
+      "selected_single_lead_channels": {
+        "MLII": 46,
+        "V2": 2
+      },
+      "verified_beat_symbols": {
+        "N": 75052,
+        "L": 8075,
+        "R": 7259,
+        "V": 7130,
+        "/": 7028,
+        "A": 2546,
+        "+": 1291,
+        "f": 982,
+        "F": 803,
+        "~": 616,
+        "!": 472,
+        "\"": 437,
+        "j": 229,
+        "x": 193,
+        "a": 150,
+        "|": 132,
+        "E": 106,
+        "J": 83,
+        "Q": 33,
+        "e": 16,
+        "[": 6,
+        "]": 6,
+        "S": 2
+      },
+      "verified_rhythm_aux_notes": {
+        "(N": 530,
+        "(B": 221,
+        "(AFIB": 107,
+        "(PREX": 103,
+        "(T": 83,
+        "(VT": 61,
+        "(P": 60,
+        "(AFL": 45,
+        "(NOD": 36,
+        "(SVTA": 26,
+        "(VFL": 6,
+        "(BII": 5,
+        "(IVR": 4,
+        "(AB": 3,
+        "(SBR": 1
+      },
+      "verified_stage1_classes": [
+        "atrial_fibrillation",
+        "noisy_signal",
+        "normal_rhythm",
+        "other_abnormal",
+        "pvc",
+        "sv_ectopic"
+      ],
+      "verified_stage2_targets": [
+        "atrial_flutter",
+        "bradycardia_tachycardia",
+        "ventricular_fibrillation",
+        "ventricular_tachycardia"
+      ],
+      "missing_or_unsupported_notes": "Contains expert beat annotations (N, L, R, A, a, J, S, V, E, F, /, f, Q, etc.) and rhythm aux_note markers ((N, (AFIB, (AFL, (VT, (SVTA, (NOD, (B, (BI, (T, etc.). Records 201 and 202 are from the same subject.",
+      "read_errors": []
+    },
+    "afdb": {
+      "dataset_id": "afdb",
+      "name": "MIT-BIH Atrial Fibrillation Database",
+      "physionet_url": "https://physionet.org/content/afdb/1.0.0/",
+      "status": "verified_local",
+      "local_dir": "C:\\Users\\DELL\\.gemini\\antigravity\\scratch\\ecg-arrhythmia-monitor\\data\\physionet\\afdb",
+      "record_count": 4,
+      "records": [
+        "04015",
+        "04043",
+        "04048",
+        "04126"
+      ],
+      "annotation_extensions_found": {
+        "atr": 4
+      },
+      "verified_sampling_rates_hz": [
+        250.0
+      ],
+      "verified_channels": {
+        "ECG1, ECG2": 4
+      },
+      "selected_single_lead_channels": {
+        "ECG1": 4
+      },
+      "verified_beat_symbols": {
+        "+": 211
+      },
+      "verified_rhythm_aux_notes": {
+        "(N": 107,
+        "(AFIB": 103,
+        "(AFL": 1
+      },
+      "verified_stage1_classes": [
+        "atrial_fibrillation",
+        "normal_rhythm",
+        "other_abnormal"
+      ],
+      "verified_stage2_targets": [
+        "atrial_flutter"
+      ],
+      "missing_or_unsupported_notes": "Provides rhythm annotations in .atr ((AFIB, (AFL, (J, (N) and unlabelled QRS detections in .qrs/.qrsc. Does NOT provide beat-level PVC vs SVE labels.",
+      "read_errors": []
+    },
+    "challenge2017": {
+      "dataset_id": "challenge2017",
+      "name": "PhysioNet/CinC Challenge 2017",
+      "physionet_url": "https://physionet.org/content/challenge-2017/1.0.0/",
+      "status": "verified_local",
+      "local_dir": "C:\\Users\\DELL\\.gemini\\antigravity\\scratch\\ecg-arrhythmia-monitor\\data\\physionet\\challenge2017",
+      "record_count": 20,
+      "records": [
+        "A00001",
+        "A00002",
+        "A00003",
+        "A00004",
+        "A00005",
+        "A00006",
+        "A00007",
+        "A00008",
+        "A00009",
+        "A00013",
+        "A00015",
+        "A00017",
+        "A00020",
+        "A00022",
+        "A00023",
+        "A00027",
+        "A00034",
+        "A00056",
+        "A00106",
+        "A00125"
+      ],
+      "annotation_extensions_found": {},
+      "verified_sampling_rates_hz": [
+        300.0
+      ],
+      "verified_channels": {
+        "ECG": 20
+      },
+      "selected_single_lead_channels": {
+        "ECG": 20
+      },
+      "verified_beat_symbols": {
+        "REF:N": 5,
+        "REF:A": 5,
+        "REF:O": 5,
+        "REF:~": 5
+      },
+      "verified_rhythm_aux_notes": {},
+      "verified_stage1_classes": [
+        "atrial_fibrillation",
+        "noisy_signal",
+        "normal_rhythm",
+        "other_abnormal"
+      ],
+      "verified_stage2_targets": [],
+      "missing_or_unsupported_notes": "Provides recording-level labels in REFERENCE.csv: N (Normal), A (AF), O (Other rhythm), ~ (Noisy). Does NOT provide beat-level PVC/SVE annotations.",
+      "read_errors": []
+    },
+    "vfdb": {
+      "dataset_id": "vfdb",
+      "name": "MIT-BIH Malignant Ventricular Arrhythmia Database",
+      "physionet_url": "https://physionet.org/content/vfdb/1.0.0/",
+      "status": "verified_local",
+      "local_dir": "C:\\Users\\DELL\\.gemini\\antigravity\\scratch\\ecg-arrhythmia-monitor\\data\\physionet\\vfdb",
+      "record_count": 6,
+      "records": [
+        "418",
+        "419",
+        "420",
+        "421",
+        "422",
+        "424"
+      ],
+      "annotation_extensions_found": {
+        "atr": 6
+      },
+      "verified_sampling_rates_hz": [
+        250.0
+      ],
+      "verified_channels": {
+        "ECG, ECG": 6
+      },
+      "selected_single_lead_channels": {
+        "ECG": 6
+      },
+      "verified_beat_symbols": {
+        "+": 376
+      },
+      "verified_rhythm_aux_notes": {
+        "(N": 172,
+        "(VFL": 94,
+        "(VT": 55,
+        "(NOISE": 44,
+        "(VFIB": 4,
+        "(ASYS": 3,
+        "(NOD": 2,
+        "(NSR": 2
+      },
+      "verified_stage1_classes": [
+        "noisy_signal",
+        "normal_rhythm",
+        "other_abnormal"
+      ],
+      "verified_stage2_targets": [
+        "ventricular_fibrillation",
+        "ventricular_tachycardia"
+      ],
+      "missing_or_unsupported_notes": "Provides rhythm-level annotations in .atr ((VF, (VFIB, (VT, (VFL, (N, (NOD, (B, (ASYS, etc.). Does not provide standard beat-by-beat AAMI N/S/V annotations across records.",
+      "read_errors": []
+    },
+    "svdb": {
+      "dataset_id": "svdb",
+      "name": "MIT-BIH Supraventricular Arrhythmia Database",
+      "physionet_url": "https://physionet.org/content/svdb/1.0.0/",
+      "status": "verified_local",
+      "local_dir": "C:\\Users\\DELL\\.gemini\\antigravity\\scratch\\ecg-arrhythmia-monitor\\data\\physionet\\svdb",
+      "record_count": 6,
+      "records": [
+        "800",
+        "801",
+        "802",
+        "803",
+        "804",
+        "805"
+      ],
+      "annotation_extensions_found": {
+        "atr": 6
+      },
+      "verified_sampling_rates_hz": [
+        128.0
+      ],
+      "verified_channels": {
+        "ECG1, ECG2": 6
+      },
+      "selected_single_lead_channels": {
+        "ECG1": 6
+      },
+      "verified_beat_symbols": {
+        "N": 12275,
+        "V": 890,
+        "~": 153,
+        "|": 138,
+        "S": 96,
+        "F": 2
+      },
+      "verified_rhythm_aux_notes": {},
+      "verified_stage1_classes": [
+        "noisy_signal",
+        "normal_rhythm",
+        "other_abnormal",
+        "pvc",
+        "sv_ectopic"
+      ],
+      "verified_stage2_targets": [],
+      "missing_or_unsupported_notes": "Provides beat annotations (N, S, V, etc.) at 128 Hz; must be resampled to target_fs. Primary source for supraventricular ectopic beats alongside MITDB.",
+      "read_errors": []
+    },
+    "nsrdb": {
+      "dataset_id": "nsrdb",
+      "name": "MIT-BIH Normal Sinus Rhythm Database",
+      "physionet_url": "https://physionet.org/content/nsrdb/1.0.0/",
+      "status": "verified_local",
+      "local_dir": "C:\\Users\\DELL\\.gemini\\antigravity\\scratch\\ecg-arrhythmia-monitor\\data\\physionet\\nsrdb",
+      "record_count": 4,
+      "records": [
+        "16265",
+        "16272",
+        "16273",
+        "16420"
+      ],
+      "annotation_extensions_found": {
+        "atr": 4
+      },
+      "verified_sampling_rates_hz": [
+        128.0
+      ],
+      "verified_channels": {
+        "ECG1, ECG2": 4
+      },
+      "selected_single_lead_channels": {
+        "ECG1": 4
+      },
+      "verified_beat_symbols": {
+        "N": 379874,
+        "|": 7649,
+        "~": 3072,
+        "V": 18,
+        "S": 15,
+        "F": 6
+      },
+      "verified_rhythm_aux_notes": {},
+      "verified_stage1_classes": [
+        "noisy_signal",
+        "normal_rhythm",
+        "other_abnormal",
+        "pvc",
+        "sv_ectopic"
+      ],
+      "verified_stage2_targets": [],
+      "missing_or_unsupported_notes": "Contains predominantly normal sinus rhythm recordings from subjects without significant arrhythmias; does NOT support AF, VT, or VF classification on its own.",
+      "read_errors": []
+    }
+  }
+}

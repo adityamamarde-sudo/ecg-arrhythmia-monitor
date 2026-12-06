@@ -1,0 +1,62 @@
+{
+  "target_name": "bradycardia_tachycardia",
+  "status": "trained",
+  "spec": {
+    "target_name": "bradycardia_tachycardia",
+    "display_name": "Bradycardia / Tachycardia Pattern (Stage 2)",
+    "positive_sources": [
+      "mitdb",
+      "vfdb",
+      "nsrdb"
+    ],
+    "description": "Detects rate extremes (<50 bpm bradycardia or >110 bpm tachycardia) or explicit (B/(SBR/(T rhythm annotations on acceptable-SQI windows.",
+    "min_positive_windows": 10
+  },
+  "positive_windows_found": 624,
+  "test_evaluation": {
+    "evaluation_split": "held_out_test",
+    "total_samples": 1305,
+    "classes_evaluated": [
+      "negative",
+      "bradycardia_tachycardia"
+    ],
+    "classes_present_in_split": [
+      "negative",
+      "bradycardia_tachycardia"
+    ],
+    "accuracy": 0.8812,
+    "balanced_accuracy": 0.5183,
+    "macro_f1_present_classes": 0.5202,
+    "weighted_f1": 0.8701,
+    "per_class": {
+      "negative": {
+        "precision": 0.9231,
+        "recall": 0.95,
+        "f1_score": 0.9364,
+        "support": 1201
+      },
+      "bradycardia_tachycardia": {
+        "precision": 0.1304,
+        "recall": 0.0865,
+        "f1_score": 0.104,
+        "support": 104
+      }
+    },
+    "confusion_matrix": {
+      "labels": [
+        "negative",
+        "bradycardia_tachycardia"
+      ],
+      "matrix": [
+        [
+          1141,
+          60
+        ],
+        [
+          95,
+          9
+        ]
+      ]
+    }
+  }
+}

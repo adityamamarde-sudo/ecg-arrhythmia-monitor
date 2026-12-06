@@ -1,0 +1,61 @@
+{
+  "target_name": "ventricular_fibrillation",
+  "status": "trained",
+  "spec": {
+    "target_name": "ventricular_fibrillation",
+    "display_name": "Ventricular Fibrillation (Stage 2)",
+    "positive_sources": [
+      "mitdb",
+      "vfdb"
+    ],
+    "description": "Detects verified (VF / (VFIB / (VFL segments vs non-VF ECG windows.",
+    "min_positive_windows": 10
+  },
+  "positive_windows_found": 68,
+  "test_evaluation": {
+    "evaluation_split": "held_out_test",
+    "total_samples": 1305,
+    "classes_evaluated": [
+      "negative",
+      "ventricular_fibrillation"
+    ],
+    "classes_present_in_split": [
+      "negative",
+      "ventricular_fibrillation"
+    ],
+    "accuracy": 0.9678,
+    "balanced_accuracy": 0.5634,
+    "macro_f1_present_classes": 0.6029,
+    "weighted_f1": 0.9561,
+    "per_class": {
+      "negative": {
+        "precision": 0.9684,
+        "recall": 0.9992,
+        "f1_score": 0.9836,
+        "support": 1258
+      },
+      "ventricular_fibrillation": {
+        "precision": 0.8571,
+        "recall": 0.1277,
+        "f1_score": 0.2222,
+        "support": 47
+      }
+    },
+    "confusion_matrix": {
+      "labels": [
+        "negative",
+        "ventricular_fibrillation"
+      ],
+      "matrix": [
+        [
+          1257,
+          1
+        ],
+        [
+          41,
+          6
+        ]
+      ]
+    }
+  }
+}

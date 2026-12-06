@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>CardioScreen Lab — User &amp; Technical Guide</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 13mm 14mm 13mm 14mm;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      color: #0f172a;
+      font-size: 9.6pt;
+      line-height: 1.42;
+      background: #ffffff;
+    }
+    .page-break { page-break-before: always; }
+    .avoid-break { break-inside: avoid; }
+
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      color: #f8fafc;
+      padding: 18px 22px;
+      border-radius: 10px;
+      margin-bottom: 14px;
+      border-left: 6px solid #14b8a6;
+    }
+    .hero h1 {
+      margin: 0 0 4px;
+      font-size: 19pt;
+      letter-spacing: -0.01em;
+    }
+    .hero p {
+      margin: 0;
+      color: #cbd5e1;
+      font-size: 10pt;
+    }
+
+    h2 {
+      color: #0f172a;
+      font-size: 13pt;
+      margin: 14px 0 6px;
+      padding-bottom: 4px;
+      border-bottom: 2px solid #14b8a6;
+    }
+    h3 {
+      color: #1e293b;
+      font-size: 10.5pt;
+      margin: 10px 0 4px;
+    }
+    p { margin: 4px 0 8px; }
+    ul, ol { margin: 4px 0 8px; padding-left: 20px; }
+    li { margin-bottom: 3px; }
+    code {
+      font-family: Consolas, "Courier New", monospace;
+      background: #f1f5f9;
+      border: 1px solid #e2e8f0;
+      padding: 1px 4px;
+      border-radius: 3px;
+      font-size: 9pt;
+      color: #0f172a;
+    }
+    pre {
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 9px 12px;
+      border-radius: 6px;
+      font-family: Consolas, monospace;
+      font-size: 8.5pt;
+      line-height: 1.4;
+      overflow-x: auto;
+      margin: 6px 0 10px;
+    }
+
+    .callout {
+      padding: 9px 12px;
+      border-radius: 6px;
+      margin: 8px 0 10px;
+      font-size: 9.5pt;
+      break-inside: avoid;
+    }
+    .callout-danger {
+      background: #fef2f2;
+      border: 1px solid #fca5a5;
+      border-left: 5px solid #dc2626;
+      color: #7f1d1d;
+    }
+    .callout-info {
+      background: #f0fdfa;
+      border: 1px solid #99f6e4;
+      border-left: 5px solid #0d9488;
+      color: #134e4a;
+    }
+    .callout-warn {
+      background: #fffbeb;
+      border: 1px solid #fcd34d;
+      border-left: 5px solid #d97706;
+      color: #78350f;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 6px 0 10px;
+      font-size: 8.8pt;
+      break-inside: avoid;
+    }
+    th, td {
+      border: 1px solid #cbd5e1;
+      padding: 5px 7px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: #f1f5f9;
+      color: #0f172a;
+      font-weight: 700;
+    }
+    tr:nth-child(even) td { background: #f8fafc; }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      align-items: start;
+    }
+    .card {
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 10px 12px;
+      background: #ffffff;
+      break-inside: avoid;
+    }
+    .card h3 { margin-top: 0; color: #0f766e; }
+    .step-badge {
+      display: inline-block;
+      background: #0d9488;
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 8.5pt;
+      padding: 1px 7px;
+      border-radius: 999px;
+      margin-right: 5px;
+    }
+    .footer-note {
+      margin-top: 10px;
+      font-size: 8pt;
+      color: #64748b;
+      text-align: center;
+      border-top: 1px solid #e2e8f0;
+      padding-top: 5px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- PAGE 1: OVERVIEW & SAFETY -->
+  <div class="hero">
+    <h1>CardioScreen Lab — Single-Lead ECG System Guide</h1>
+    <p>Simple User &amp; Technical Walkthrough for ESP32 + AD8232 Hardware, Signal Processing, AI Screening &amp; Dashboard</p>
+  </div>
+
+  <div class="callout callout-danger">
+    <strong>Important Medical &amp; Electrical Safety Notice:</strong>
+    This project is an <strong>educational / research screening prototype</strong>, NOT a clinically validated medical diagnostic or treatment device.
+    Single-lead ECG cannot diagnose heart attacks (myocardial infarction) or replace a 12-lead clinical ECG.
+    <br><strong>Human Electrical Safety:</strong> Never wear connected ECG electrodes while your laptop or ESP32 is plugged into AC mains power.
+    When using USB Serial, <strong>unplug your laptop charger (run on battery)</strong> or use a medical-grade USB isolator. For full wireless isolation, power the ESP32 from a battery pack and use Bluetooth (BLE).
+  </div>
+
+  <h2>1. What This Project Does (In Plain English)</h2>
+  <p>
+    CardioScreen Lab reads your heart's electrical signal (single-lead ECG) from 3 chest electrodes using an <strong>AD8232 sensor</strong> and an <strong>ESP32</strong> microcontroller, cleans up electrical noise, detects individual heartbeats (R-peaks), checks signal quality, and uses an offline-trained machine learning model (trained on 6 public PhysioNet ECG databases) to screen 5-second ECG windows in real time or from saved files.
+  </p>
+
+  <div class="card avoid-break" style="margin: 10px 0;">
+    <h3 style="margin-bottom:6px;">End-to-End System Pipeline</h3>
+    <svg viewBox="0 0 760 115" width="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ECG Pipeline Flow">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#0d9488"/>
+        </marker>
+      </defs>
+      <rect x="6" y="18" width="112" height="72" rx="8" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.5"/>
+      <text x="62" y="42" text-anchor="middle" font-size="10" font-weight="bold" fill="#0f172a">1. Electrodes</text>
+      <text x="62" y="57" text-anchor="middle" font-size="8.5" fill="#334155">RA, LA, LL pads</text>
+      <text x="62" y="70" text-anchor="middle" font-size="8.5" fill="#334155">on chest</text>
+
+      <line x1="118" y1="54" x2="138" y2="54" stroke="#0d9488" stroke-width="2" marker-end="url(#arrow)"/>
+
+      <rect x="142" y="18" width="112" height="72" rx="8" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.5"/>
+      <text x="198" y="42" text-anchor="middle" font-size="10" font-weight="bold" fill="#0f172a">2. AD8232+ESP32</text>
+      <text x="198" y="57" text-anchor="middle" font-size="8.5" fill="#334155">250 Hz 12-bit ADC</text>
+      <text x="198" y="70" text-anchor="middle" font-size="8.5" fill="#334155">USB Serial or BLE</text>
+
+      <line x1="254" y1="54" x2="274" y2="54" stroke="#0d9488" stroke-width="2" marker-end="url(#arrow)"/>
+
+      <rect x="278" y="18" width="115" height="72" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+      <text x="335" y="42" text-anchor="middle" font-size="10" font-weight="bold" fill="#0f172a">3. Preprocessing</text>
+      <text x="335" y="57" text-anchor="middle" font-size="8.5" fill="#334155">0.5–40 Hz Bandpass</text>
+      <text x="335" y="70" text-anchor="middle" font-size="8.5" fill="#334155">50 Hz Notch + SQI</text>
+
+      <line x1="393" y1="54" x2="413" y2="54" stroke="#0d9488" stroke-width="2" marker-end="url(#arrow)"/>
+
+      <rect x="417" y="18" width="112" height="72" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+      <text x="473" y="42" text-anchor="middle" font-size="10" font-weight="bold" fill="#0f172a">4. Beat Detection</text>
+      <text x="473" y="57" text-anchor="middle" font-size="8.5" fill="#334155">R-peaks, HR (bpm),</text>
+      <text x="473" y="70" text-anchor="middle" font-size="8.5" fill="#334155">44 ECG features</text>
+
+      <line x1="529" y1="54" x2="549" y2="54" stroke="#0d9488" stroke-width="2" marker-end="url(#arrow)"/>
+
+      <rect x="553" y="18" width="198" height="72" rx="8" fill="#fefce8" stroke="#ca8a04" stroke-width="1.5"/>
+      <text x="652" y="42" text-anchor="middle" font-size="10" font-weight="bold" fill="#0f172a">5. AI Screening + Dashboard</text>
+      <text x="652" y="57" text-anchor="middle" font-size="8.5" fill="#334155">Stage 1/2 Rhythm + Confidence</text>
+      <text x="652" y="70" text-anchor="middle" font-size="8.5" fill="#334155">Alerts, Records &amp; Reports</text>
+    </svg>
+  </div>
+
+  <h2>2. Project Folder Layout</h2>
+  <table>
+    <thead>
+      <tr><th>Folder / File</th><th>What It Contains</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>ml/</code></td><td>Offline WFDB reader (<code>wfdb_loader.py</code>), dataset verifier (<code>dataset_audit.py</code>), shared DSP (<code>preprocessing.py</code>), feature extractor (<code>features.py</code>), patient-wise splitter (<code>splits.py</code>), Stage 1 &amp; Stage 2 trainers (<code>train_stage1.py</code>, <code>stage2_registry.py</code>), and AD8232 validation (<code>hardware_validation.py</code>).</td></tr>
+      <tr><td><code>backend/</code></td><td>FastAPI server (<code>app.py</code>), USB Serial reader (<code>serial_manager.py</code>), BLE GATT client (<code>ble_manager.py</code>), packet decoder (<code>ecg_stream.py</code>), live inference (<code>model_inference.py</code>), patient/session storage, screening alerts, and simulation-only pacemaker panel.</td></tr>
+      <tr><td><code>frontend/</code></td><td>Dark-theme medical-research web dashboard (<code>index.html</code>, <code>styles.css</code>, <code>app.js</code>) with 7 screens.</td></tr>
+      <tr><td><code>firmware/</code></td><td>Arduino sketches: dual USB+BLE (<code>esp32_ad8232_ble.ino</code>) and fast USB-only (<code>esp32_ad8232_serial.ino</code>).</td></tr>
+      <tr><td><code>data/</code> &amp; <code>artifacts/</code></td><td>Downloaded PhysioNet records, saved AD8232 captures, patient sessions, trained <code>stage1_v1</code> / <code>stage2_v1</code> models, audit JSON, and evaluation metrics.</td></tr>
+    </tbody>
+  </table>
+
+  <!-- PAGE 2: HARDWARE WIRING, ELECTRODES & ARDUINO FLASHING -->
+  <div class="page-break"></div>
+  <h2>3. Hardware Wiring &amp; Chest Electrode Placement</h2>
+
+  <div class="two-col">
+    <div class="card">
+      <h3>AD8232 &rarr; ESP32 Pin Connections</h3>
+      <table>
+        <thead><tr><th>AD8232 Pin</th><th>ESP32 Pin</th><th>Function</th></tr></thead>
+        <tbody>
+          <tr><td><code>3.3V</code></td><td><code>3V3</code></td><td>3.3V power (never 5V)</td></tr>
+          <tr><td><code>GND</code></td><td><code>GND</code></td><td>Common ground</td></tr>
+          <tr><td><code>OUTPUT</code></td><td><code>GPIO 34</code></td><td>Analog ECG (0–3.3V)</td></tr>
+          <tr><td><code>LO+</code></td><td><code>GPIO 32</code></td><td>Lead-off sense (+)</td></tr>
+          <tr><td><code>LO-</code></td><td><code>GPIO 33</code></td><td>Lead-off sense (&minus;)</td></tr>
+        </tbody>
+      </table>
+      <p style="font-size:8.5pt; color:#475569; margin-bottom:0;">
+        Leave <code>SDN</code> unconnected (or wire to <code>3V3</code>). Plug the 3-lead cable jack firmly into the AD8232 board.
+      </p>
+    </div>
+
+    <div class="card">
+      <h3>Where to Stick the 3 Chest Electrodes</h3>
+      <svg viewBox="0 0 260 154" width="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Chest Electrode Placement Diagram">
+        <!-- Simple torso outline -->
+        <path d="M 65 26 Q 130 14 195 26 L 218 60 L 200 71 L 190 50 L 185 144 L 75 144 L 70 50 L 60 71 L 42 60 Z" fill="#f8fafc" stroke="#64748b" stroke-width="1.8"/>
+        <circle cx="130" cy="16" r="12" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+        <!-- RA -->
+        <circle cx="96" cy="54" r="9" fill="#ffffff" stroke="#0f172a" stroke-width="2"/>
+        <text x="96" y="57" text-anchor="middle" font-size="8" font-weight="bold">RA</text>
+        <text x="58" y="43" font-size="7.5" fill="#334155">Right Chest</text>
+        <!-- LA -->
+        <circle cx="164" cy="54" r="9" fill="#1e293b" stroke="#0f172a" stroke-width="2"/>
+        <text x="164" y="57" text-anchor="middle" font-size="8" font-weight="bold" fill="#ffffff">LA</text>
+        <text x="168" y="43" font-size="7.5" fill="#334155">Left Chest</text>
+        <!-- LL -->
+        <circle cx="162" cy="116" r="9" fill="#dc2626" stroke="#7f1d1d" stroke-width="2"/>
+        <text x="162" y="119" text-anchor="middle" font-size="8" font-weight="bold" fill="#ffffff">LL</text>
+        <text x="130" y="137" text-anchor="middle" font-size="7.5" fill="#7f1d1d">Lower Left Rib / Abdomen</text>
+      </svg>
+    </div>
+  </div>
+
+  <h2>4. Uploading Firmware to Your ESP32</h2>
+  <ol>
+    <li>Open Arduino IDE and load <code>firmware/esp32_ad8232_ble/esp32_ad8232_ble.ino</code> (supports both USB Serial + BLE) or <code>firmware/esp32_ad8232_serial/esp32_ad8232_serial.ino</code> (USB Serial only, faster compile).</li>
+    <li>Select Board: <strong>ESP32 Dev Module</strong> and Port: your COM port (e.g. <code>COM6</code>).</li>
+    <li>Click the <strong>Upload arrow (<code>&rarr;</code>)</strong>. (Note: the checkmark <code>&check;</code> only compiles; you must click <code>&rarr;</code> to flash the chip.)</li>
+    <li>If Arduino IDE prints <code>Connecting........_____</code>, hold the <strong>BOOT</strong> button on the ESP32 until <code>Writing at 0x00010000...</code> appears, then release.</li>
+    <li>Wait for <code>Done uploading.</code> and <strong>keep Arduino Serial Monitor closed</strong> so Windows does not lock the COM port.</li>
+  </ol>
+
+  <h2>5. "I Connected the 3 Electrodes — What Do I Do Now?"</h2>
+  <div class="callout callout-info">
+    Follow these exact steps once your ESP32 is flashed and the 3 chest pads (RA, LA, LL) are attached:
+  </div>
+  <ol>
+    <li><span class="step-badge">Step 1</span> <strong>Unplug your laptop charger</strong> (run on laptop battery while wearing wired USB electrodes).</li>
+    <li><span class="step-badge">Step 2</span> Open your browser to <strong><code>http://127.0.0.1:8000</code></strong> (start the server if needed — see Page 3).</li>
+    <li><span class="step-badge">Step 3</span> Click <strong>Real-Time Monitoring</strong> in the left sidebar.</li>
+    <li><span class="step-badge">Step 4</span> In <strong>Box 1 (Patient Selection)</strong>, select your profile or click <strong>New Patient</strong> to create one.</li>
+    <li><span class="step-badge">Step 5</span> In <strong>Box 2 (Connect ESP32)</strong>, click <strong>Refresh COM Ports</strong>, select your ESP32 port (e.g. <code>COM6</code>), and click the teal <strong>Connect USB Serial</strong> button (or use <strong>Scan BLE &rarr; Connect BLE</strong> if on battery-powered BLE).</li>
+    <li><span class="step-badge">Step 6</span> <strong>Sit still and relax for 5–10 seconds.</strong> Look at <strong>Box 3 (Live Single-Lead ECG Monitor)</strong>:
+      <ul>
+        <li>Check that <code>Lead: OK</code> appears (if it says <code>LEAD OFF</code>, press the 3 electrode pads firmly onto skin).</li>
+        <li>Watch the teal ECG waveform scroll across the grid with amber R-peak dots.</li>
+        <li>After 5 seconds, <strong>HR (bpm)</strong>, <strong>SQI (%)</strong>, and <strong>Current Pattern</strong> (predicted rhythm + confidence) update automatically every 2.5 seconds below the chart.</li>
+      </ul>
+    </li>
+    <li><span class="step-badge">Step 7</span> Click <strong>Start Recording</strong> and stay still for <strong>30–60 seconds</strong>. Then click:
+      <ul>
+        <li><strong>Stop &amp; Save Session</strong> — saves the recording to <strong>Patient Records</strong>.</li>
+        <li><strong>Save AD8232 Validation File</strong> — saves a <code>.csv</code> capture to <code>data/ad8232_recordings/</code> for hardware validation.</li>
+      </ul>
+    </li>
+    <li><span class="step-badge">Step 8</span> Click <strong>Disconnect</strong> in Box 2 before removing the chest electrodes.</li>
+  </ol>
+
+  <!-- PAGE 3: STARTING THE APP & ALL 7 DASHBOARD SCREENS -->
+  <div class="page-break"></div>
+  <h2>6. How to Start the Application Manually</h2>
+  <p>If the server is not already running, open PowerShell and run:</p>
+  <pre>cd C:\Users\DELL\.gemini\antigravity\scratch\ecg-arrhythmia-monitor
+.\.venv\Scripts\python.exe -m uvicorn backend.app:app --host 127.0.0.1 --port 8000</pre>
+  <p>Then open <strong><code>http://127.0.0.1:8000</code></strong> in Chrome or Edge. Keep that PowerShell window open while using the dashboard.</p>
+
+  <h2>7. All 7 Dashboard Screens Explained</h2>
+  <table>
+    <thead>
+      <tr><th style="width:23%;">Screen</th><th>What You Can Do There</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>1. Overview</strong></td>
+        <td>At-a-glance status cards (ESP32 connection, Signal Quality %, Recording State, Heart Rate, Latest Model Output), live waveform preview, packet-loss telemetry, recent screening alerts, and recent saved sessions.</td>
+      </tr>
+      <tr>
+        <td><strong>2. Dataset Mode</strong></td>
+        <td>Inspect any downloaded PhysioNet WFDB record (MITDB, AFDB, Challenge 2017, VFDB, SVDB, NSRDB), any saved AD8232 capture, or upload your own <code>.csv</code>/<code>.json</code> ECG file. Displays metadata, raw vs. filtered waveforms, detected R-peaks, WFDB expert markers, 5-second window predictions, and lets you export a JSON report.</td>
+      </tr>
+      <tr>
+        <td><strong>3. Real-Time Monitoring</strong></td>
+        <td>Connect your ESP32 via <strong>USB Serial</strong> or <strong>BLE</strong> (or run a safe hardware-free <strong>Recorded Replay</strong> from PhysioNet/AD8232 files). Shows live filtered ECG, R-peak markers, heart rate, SQI, live Stage 1/2 predictions, timestamped screening alerts, and session recording/AD8232 capture saving.</td>
+      </tr>
+      <tr>
+        <td><strong>4. Patient Records</strong></td>
+        <td>Manage de-identified patient profiles (Patient ID, alias, age group, consent status, notes — avoiding unnecessary PII). Browse saved monitoring sessions, click <strong>Open</strong> to view the recorded ECG waveform &amp; export JSON, or <strong>Delete</strong> sessions.</td>
+      </tr>
+      <tr>
+        <td><strong>5. Model Performance</strong></td>
+        <td>Shows the honest held-out patient-wise test evaluation (per-class precision, recall, F1, confusion matrix), the 6-dataset WFDB verification audit table, the modular Stage 2 rhythm registry, and the <strong>Run Hardware Validation</strong> button for real AD8232 recordings.</td>
+      </tr>
+      <tr>
+        <td><strong>6. Pacemaker Simulation</strong></td>
+        <td><strong>Strictly simulation-only</strong> educational demo. Displays a persistent red warning banner (<code>SIMULATION ONLY — NOT CONNECTED TO A MEDICAL PACEMAKER</code>), enable toggle, and synthetic demo pulse timeline. Contains zero BLE pacemaker discovery or electrical stimulation.</td>
+      </tr>
+      <tr>
+        <td><strong>7. Settings / Device</strong></td>
+        <td>Switch mains notch filter (<code>50 Hz</code> for India/Europe, <code>60 Hz</code> for North America, or off), toggle lead polarity inversion (if RA/LA were swapped), and view the ESP32 BLE GATT UUIDs and packet format.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- PAGE 4: HOW PREPROCESSING, DETECTION & AI WORK -->
+  <div class="page-break"></div>
+  <h2>8. How Preprocessing, Beat Detection &amp; Classification Work</h2>
+
+  <div class="card">
+    <h3>Step A — Preprocessing Parity (<code>ml/preprocessing.py</code> &amp; <code>backend/signal_processing.py</code>)</h3>
+    <p>Both offline model training and live ESP32 inference run the <strong>exact same</strong> signal-processing pipeline to prevent train-serve mismatch:</p>
+    <ul>
+      <li><strong>ADC Scaling:</strong> Converts ESP32 12-bit counts (<code>0–4095</code>, <code>3.3 V</code>, AD8232 gain <code>1100 V/V</code>) to approximate millivolts via <code>ad8232_adc_to_mv()</code>.</li>
+      <li><strong>Unified Resampling:</strong> Polyphase-resamples any source rate (<code>128 Hz</code>, <code>250 Hz</code>, <code>300 Hz</code>, <code>360 Hz</code>) to <strong><code>250 Hz</code></strong>.</li>
+      <li><strong>Filtering:</strong> Applies a 4th-order zero-phase Butterworth bandpass filter (<strong><code>0.5–40 Hz</code></strong>) to remove slow baseline sway and high-frequency muscle noise, plus an optional <strong><code>50 Hz</code> / <code>60 Hz</code> IIR notch filter</strong> for powerline hum.</li>
+      <li><strong>Normalization:</strong> Robust median-IQR z-scoring (<code>robust_zscore</code>, clipped to <code>[-15, 15]</code>) so amplitude differences across leads and sensors stay comparable.</li>
+    </ul>
+  </div>
+
+  <div class="card" style="margin-top:8px;">
+    <h3>Step B — Signal Quality Index (SQI) &amp; Packet-Loss Safety Gates</h3>
+    <p>Before trusting any 5-second (<code>1,250</code>-sample) window, <code>compute_sqi()</code> checks:</p>
+    <ul>
+      <li>AD8232 hardware <code>LO+</code> / <code>LO-</code> lead-off flags</li>
+      <li>Flatline / near-zero signal or ADC rail clipping / saturation</li>
+      <li>Severe baseline wander, low QRS band energy (5–20 Hz), high-frequency EMG noise (&gt;30 Hz), or impulsive motion spikes</li>
+      <li>Stream integrity: windows with &gt;5% missing BLE packets are flagged corrupted and never classified as reliable</li>
+    </ul>
+  </div>
+
+  <div class="card" style="margin-top:8px;">
+    <h3>Step C — Beat Detection &amp; 40+ Domain Features (<code>ml/features.py</code>)</h3>
+    <ul>
+      <li><strong>R-Peak Detection:</strong> Uses a Pan-Tompkins-inspired QRS bandpass derivative + squaring + moving-window integration energy envelope with a <code>0.24 s</code> refractory period and local extremum refinement (handles both upright and inverted leads).</li>
+      <li><strong>Extracted Features:</strong> Heart rate, RR intervals (mean, median, SDNN, RMSSD, pNN20, pNN50, Poincare SD1/SD2, premature coupling &amp; post-ectopic pause ratios), QRS width &amp; amplitude variability, beat-to-median-template correlation, TQ-segment fibrillatory ratio, spectral band powers (0.5–4, 4–9, 4–15, 5–20, 15–40, 25–40 Hz), spectral entropy, and Hjorth complexity.</li>
+    </ul>
+  </div>
+
+  <div class="card" style="margin-top:8px;">
+    <h3>Step D — Staged Classification &amp; Uncertainty Gate</h3>
+    <p><strong>Stage 1 Classes:</strong> <code>Normal Rhythm</code>, <code>Atrial Fibrillation</code>, <code>Premature Ventricular Contraction (PVC)</code>, <code>Supraventricular Ectopic Beats</code>, <code>Other Abnormal Rhythm</code>, and <code>Noisy / Unreadable Signal</code>.</p>
+    <p><strong>Uncertainty Gate:</strong> If SQI &lt; <code>0.45</code>, top probability &lt; <code>0.52</code>, top-2 margin &lt; <code>0.10</code>, or normalized entropy &gt; <code>0.85</code>, the system outputs <strong><code>"Unclassified – clinical review required"</code></strong> rather than guessing.</p>
+    <p style="margin-bottom:0;"><strong>Modular Stage 2 Registry (<code>ml/stage2_registry.py</code>):</strong> Specialized binary heads can be added independently on the same features &amp; patient splits for <code>atrial_flutter</code>, <code>ventricular_tachycardia</code>, <code>ventricular_fibrillation</code>, and <code>bradycardia_tachycardia</code>.</p>
+  </div>
+
+  <!-- PAGE 5: DATASETS, METRICS & TROUBLESHOOTING -->
+  <div class="page-break"></div>
+  <h2>9. Audited PhysioNet Datasets &amp; Honest Model Metrics</h2>
+  <p>The dataset audit (<code>ml/dataset_audit.py</code>) inspects actual WFDB headers and annotations on disk and never invents missing labels:</p>
+  <table>
+    <thead>
+      <tr><th>Dataset</th><th>Orig Fs</th><th>Verified Channels</th><th>What It Actually Supports</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>MITDB</strong> (MIT-BIH Arrhythmia)</td><td>360 Hz</td><td>MLII + V1/V5</td><td>Beat-level N/S/V/F/Q + rhythm notes ((N, (AFIB, (AFL, (VT, (VFL, (B, (T, (SVTA, ~).</td></tr>
+      <tr><td><strong>AFDB</strong> (Atrial Fibrillation)</td><td>250 Hz</td><td>ECG1, ECG2</td><td>Rhythm notes ((N, (AFIB, (AFL) only; no beat-level PVC/SVE labels.</td></tr>
+      <tr><td><strong>Challenge 2017</strong></td><td>300 Hz</td><td>Single-lead ECG</td><td>Recording-level labels in REFERENCE.csv: N, A (AF), O (Other), ~ (Noisy).</td></tr>
+      <tr><td><strong>VFDB</strong> (Malignant Ventricular)</td><td>250 Hz</td><td>ECG, ECG</td><td>Rhythm notes ((N, (VT, (VFL, (VFIB, (NOISE, (NOD, (ASYS).</td></tr>
+      <tr><td><strong>SVDB</strong> (Supraventricular)</td><td>128 Hz</td><td>ECG1, ECG2</td><td>Beat-level annotations (N, S, V, F, ~); resampled from 128 Hz to 250 Hz.</td></tr>
+      <tr><td><strong>NSRDB</strong> (Normal Sinus)</td><td>128 Hz</td><td>ECG1, ECG2</td><td>Predominantly normal sinus rhythm (N) + rare ectopic/noise markers; no AF/VT/VF.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout callout-warn">
+    <strong>Current Prototype Model Benchmark (<code>stage1_v1</code>, Sample Subset):</strong>
+    Trained on <strong>52 verified records</strong> (6,006 windows) split strictly <strong>patient-wise</strong> (32 train / 10 val / 9 test subjects; zero patient overlap):
+    <br>&bull; <strong>Held-Out Test Accuracy:</strong> <code>74.6%</code> (1,305 test windows) &middot; <strong>Weighted F1:</strong> <code>0.683</code> &middot; <strong>Macro F1 (6 classes):</strong> <code>0.384</code>
+    <br>&bull; <strong>Per-Class Test F1:</strong> Normal Rhythm <code>0.831</code> (n=832), Atrial Fibrillation <code>0.852</code> (n=167), Other Abnormal <code>0.431</code> (n=72), PVC <code>0.189</code> (n=137). Because only 52 sample records were downloaded locally, minority classes <code>sv_ectopic</code> (n=14) and <code>noisy_signal</code> (n=83) need the full databases for stronger generalization:
+    <code>python -m ml.download_datasets --mode full</code> followed by <code>python -m ml.train_stage1</code>.
+  </div>
+
+  <h2>10. Quick Troubleshooting FAQ</h2>
+  <table>
+    <thead>
+      <tr><th style="width:32%;">Problem</th><th>Quick Fix</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>Arduino Upload says <code>Access is denied</code> on COM6</strong></td><td>Click <strong>Disconnect</strong> in the web dashboard and close any other serial monitor before clicking Upload (<code>&rarr;</code>) in Arduino IDE.</td></tr>
+      <tr><td><strong>Dashboard connected, but waveform is flat / <code>Elapsed: 0.0 s</code></strong></td><td>Verify you clicked <strong>Upload (<code>&rarr;</code>)</strong> (not just <code>&check;</code> Verify), closed Arduino Serial Monitor, and selected baud <code>115200</code>.</td></tr>
+      <tr><td><strong><code>Lead: LEAD OFF</code> warning</strong></td><td>Check that all 3 chest gel pads (RA, LA, LL) are firmly stuck to clean skin, the 3.5 mm jack is pushed all the way into the AD8232, and <code>LO+</code>/<code>LO-</code> are wired to <code>GPIO32</code>/<code>GPIO33</code>.</td></tr>
+      <tr><td><strong>Waveform looks upside-down</strong></td><td>Check the <strong>Invert Lead</strong> checkbox in Box 3 (or in Settings), which flips polarity for swapped RA/LA placement.</td></tr>
+      <tr><td><strong>Prediction says <code>Unclassified – clinical review required</code></strong></td><td>Wait 5–10 seconds while sitting completely still for baseline stabilization, or check SQI % and electrode contact (motion or 50/60 Hz hum lowers confidence).</td></tr>
+      <tr><td><strong>50 Hz electrical buzz in waveform</strong></td><td>Unplug your laptop charger (run on battery) and verify Mains Notch Filter is set to <code>50 Hz</code> (or <code>60 Hz</code> in North America) under <strong>Settings</strong>.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="footer-note">
+    CardioScreen Lab &middot; Single-Lead ECG Research Screening Prototype &middot; Not a Clinically Validated Medical Device
+  </div>
+</body>
+</html>

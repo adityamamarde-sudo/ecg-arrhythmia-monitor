@@ -1,0 +1,135 @@
+{
+  "generated_at_utc": "2026-12-06T12:38:54.191648+00:00",
+  "status": "validated",
+  "model_version": "stage1_v1",
+  "recordings_dir": "C:\\Users\\DELL\\.gemini\\antigravity\\scratch\\ecg-arrhythmia-monitor\\data\\ad8232_recordings",
+  "recording_count": 8,
+  "overall_prediction_counts": {
+    "normal_rhythm": 63,
+    "Unclassified \u2013 clinical review required": 25
+  },
+  "per_recording": [
+    {
+      "file": "ad8232_capture_20261206_103208.csv",
+      "orig_fs_hz": 250.0,
+      "units": "adc_12bit",
+      "lead_config": "AD8232 Chest Single-Lead (RA/LA/LL)",
+      "total_windows": 11,
+      "mean_sqi": 1.0,
+      "mean_hr_bpm": 87.9,
+      "uncertain_windows": 0,
+      "prediction_counts": {
+        "normal_rhythm": 11
+      },
+      "ground_truth_label": null
+    },
+    {
+      "file": "ad8232_capture_20261206_103212.csv",
+      "orig_fs_hz": 250.0,
+      "units": "adc_12bit",
+      "lead_config": "AD8232 Chest Single-Lead (RA/LA/LL)",
+      "total_windows": 11,
+      "mean_sqi": 1.0,
+      "mean_hr_bpm": 86.7,
+      "uncertain_windows": 0,
+      "prediction_counts": {
+        "normal_rhythm": 11
+      },
+      "ground_truth_label": null
+    },
+    {
+      "file": "ad8232_capture_20261206_103758.csv",
+      "orig_fs_hz": 250.0,
+      "units": "adc_12bit",
+      "lead_config": "AD8232 Chest Single-Lead (RA/LA/LL)",
+      "total_windows": 11,
+      "mean_sqi": 1.0,
+      "mean_hr_bpm": 84.4,
+      "uncertain_windows": 6,
+      "prediction_counts": {
+        "Unclassified \u2013 clinical review required": 6,
+        "normal_rhythm": 5
+      },
+      "ground_truth_label": null
+    },
+    {
+      "file": "ad8232_capture_20261206_104351.csv",
+      "orig_fs_hz": 250.0,
+      "units": "adc_12bit",
+      "lead_config": "AD8232 Chest Single-Lead (RA/LA/LL)",
+      "total_windows": 11,
+      "mean_sqi": 1.0,
+      "mean_hr_bpm": 103.7,
+      "uncertain_windows": 8,
+      "prediction_counts": {
+        "Unclassified \u2013 clinical review required": 8,
+        "normal_rhythm": 3
+      },
+      "ground_truth_label": null
+    },
+    {
+      "file": "ad8232_capture_20261206_110057.csv",
+      "orig_fs_hz": 250.0,
+      "units": "adc_12bit",
+      "lead_config": "AD8232 Chest Single-Lead (RA/LA/LL)",
+      "total_windows": 11,
+      "mean_sqi": 1.0,
+      "mean_hr_bpm": 83.0,
+      "uncertain_windows": 0,
+      "prediction_counts": {
+        "normal_rhythm": 11
+      },
+      "ground_truth_label": null
+    },
+    {
+      "file": "ad8232_capture_20261206_110153.csv",
+      "orig_fs_hz": 250.0,
+      "units": "adc_12bit",
+      "lead_config": "AD8232 Chest Single-Lead (RA/LA/LL)",
+      "total_windows": 11,
+      "mean_sqi": 1.0,
+      "mean_hr_bpm": 81.6,
+      "uncertain_windows": 3,
+      "prediction_counts": {
+        "normal_rhythm": 8,
+        "Unclassified \u2013 clinical review required": 3
+      },
+      "ground_truth_label": null
+    },
+    {
+      "file": "ad8232_capture_20261206_111145.csv",
+      "orig_fs_hz": 250.0,
+      "units": "adc_12bit",
+      "lead_config": "AD8232 Chest Single-Lead (RA/LA/LL)",
+      "total_windows": 11,
+      "mean_sqi": 1.0,
+      "mean_hr_bpm": 85.9,
+      "uncertain_windows": 1,
+      "prediction_counts": {
+        "normal_rhythm": 10,
+        "Unclassified \u2013 clinical review required": 1
+      },
+      "ground_truth_label": null
+    },
+    {
+      "file": "ad8232_capture_20261206_123822.csv",
+      "orig_fs_hz": 250.0,
+      "units": "adc_12bit",
+      "lead_config": "AD8232 Chest Single-Lead (RA/LA/LL)",
+      "total_windows": 11,
+      "mean_sqi": 1.0,
+      "mean_hr_bpm": 73.3,
+      "uncertain_windows": 7,
+      "prediction_counts": {
+        "Unclassified \u2013 clinical review required": 7,
+        "normal_rhythm": 4
+      },
+      "ground_truth_label": null
+    }
+  ],
+  "labeled_hardware_evaluation": null,
+  "notes": [
+    "Accounts for AD8232 12-bit ADC to mV scaling, resampling to 250 Hz, 0.5-40 Hz bandpass, 50/60 Hz notch, and robust z-score parity.",
+    "Hardware validation reflects only actual recordings placed in data/ad8232_recordings/."
+  ]
+}

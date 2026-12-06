@@ -1,0 +1,18 @@
+{
+  "target_fs": 250,
+  "window_seconds": 5.0,
+  "step_seconds": 2.5,
+  "bandpass_low_hz": 0.5,
+  "bandpass_high_hz": 40.0,
+  "filter_order": 4,
+  "notch_freq_hz": 50.0,
+  "notch_q": 30.0,
+  "apply_notch": true,
+  "normalize_mode": "robust_zscore",
+  "min_sqi_score": 0.45,
+  "confidence_threshold": 0.52,
+  "confidence_margin_threshold": 0.1,
+  "max_normalized_entropy": 0.85,
+  "window_samples": 1250,
+  "step_samples": 625
+}

@@ -1,0 +1,97 @@
+{
+  "model_version": "stage1_v1",
+  "stage": "Stage 1",
+  "intended_use": "Educational/research single-lead ECG arrhythmia screening prototype.",
+  "not_for": "Clinical diagnosis, emergency triage, or pacemaker/defibrillator control.",
+  "trained_at_utc": "2026-12-06T12:29:00.758117+00:00",
+  "datasets_audited": {
+    "mitdb": {
+      "status": "verified_local",
+      "record_count": 48,
+      "verified_stage1_classes": [
+        "atrial_fibrillation",
+        "noisy_signal",
+        "normal_rhythm",
+        "other_abnormal",
+        "pvc",
+        "sv_ectopic"
+      ]
+    },
+    "afdb": {
+      "status": "verified_local",
+      "record_count": 4,
+      "verified_stage1_classes": [
+        "atrial_fibrillation",
+        "normal_rhythm",
+        "other_abnormal"
+      ]
+    },
+    "challenge2017": {
+      "status": "verified_local",
+      "record_count": 20,
+      "verified_stage1_classes": [
+        "atrial_fibrillation",
+        "noisy_signal",
+        "normal_rhythm",
+        "other_abnormal"
+      ]
+    },
+    "vfdb": {
+      "status": "verified_local",
+      "record_count": 6,
+      "verified_stage1_classes": [
+        "noisy_signal",
+        "normal_rhythm",
+        "other_abnormal"
+      ]
+    },
+    "svdb": {
+      "status": "verified_local",
+      "record_count": 6,
+      "verified_stage1_classes": [
+        "noisy_signal",
+        "normal_rhythm",
+        "other_abnormal",
+        "pvc",
+        "sv_ectopic"
+      ]
+    },
+    "nsrdb": {
+      "status": "verified_local",
+      "record_count": 4,
+      "verified_stage1_classes": [
+        "noisy_signal",
+        "normal_rhythm",
+        "other_abnormal",
+        "pvc",
+        "sv_ectopic"
+      ]
+    }
+  },
+  "classes_trained": [
+    "atrial_fibrillation",
+    "noisy_signal",
+    "normal_rhythm",
+    "other_abnormal",
+    "pvc",
+    "sv_ectopic"
+  ],
+  "preprocessing": {
+    "target_fs": 250,
+    "window_seconds": 5.0,
+    "step_seconds": 2.5,
+    "bandpass_low_hz": 0.5,
+    "bandpass_high_hz": 40.0,
+    "filter_order": 4,
+    "notch_freq_hz": 50.0,
+    "notch_q": 30.0,
+    "apply_notch": true,
+    "normalize_mode": "robust_zscore",
+    "min_sqi_score": 0.45,
+    "confidence_threshold": 0.52,
+    "confidence_margin_threshold": 0.1,
+    "max_normalized_entropy": 0.85,
+    "window_samples": 1250,
+    "step_samples": 625
+  }
+}

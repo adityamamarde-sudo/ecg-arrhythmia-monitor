@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Raw PhysioNet WFDB downloads (re-download via `python -m ml.download_datasets`)
+data/physionet/
+
+# Local patient profiles and recorded sessions (privacy)
+data/app_storage/
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
