@@ -238,3 +238,39 @@ def test_explainability_and_clinical_guidance():
     vf_guide = build_educational_guidance("other_abnormal", stage2_findings=[{"target": "ventricular_fibrillation", "probability": 0.8}])
     assert vf_guide["urgency"]["level"] == "emergency_warning"
     assert "defibrillation" in vf_guide["treatment_approaches"].lower()
+
+
+def test_analyze_upload_patient_record_json():
+    import json
+    from fastapi.testclient import TestClient
+    from backend.app import app
+
+    sig = _synthetic_clean_ecg(fs=250.0, seconds=6.0, hr_bpm=72.0)
+    exported_session = {
+        "session_id": "rec_test_export",
+        "patient_id": "PT_TEST",
+        "device_id": "browser_web_serial",
+        "source_mode": "browser_serial",
+        "sampling_frequency": 250.0,
+        "lead_configuration": "AD8232 Single-Lead (RA/LA/LL)",
+        "sample_count": int(sig.size),
+        "samples_mv": [round(float(x), 5) for x in sig],
+        "dominant_class": "normal_rhythm",
+    }
+
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/datasets/analyze-upload?duration_sec=10&invert_polarity=false",
+            files={"file": ("rec_test_export.json", json.dumps(exported_session).encode("utf-8"), "application/json")},
+        )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["metadata"]["units"] == "mv"
+    assert data["metadata"]["orig_fs_hz"] == 250.0
+    assert data["summary"]["dominant_class"]
+    assert data["summary"]["windows_analyzed"] >= 1
+    assert "measurements" in data and "by_key" in data["measurements"]
+    rep = data["summary"]["representative_window"]
+    assert rep is not None
+    assert "guidance" in rep
+    assert "explanation" in rep

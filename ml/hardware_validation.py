@@ -42,19 +42,45 @@ def load_ad8232_recording(file_path: Path) -> Dict[str, Any]:
     suffix = file_path.suffix.lower()
     if suffix == ".json":
         payload = json.loads(file_path.read_text(encoding="utf-8"))
-        samples = np.asarray(payload["samples"], dtype=np.float64)
-        fs = float(payload.get("fs", 250.0))
-        units = str(payload.get("units", "adc_12bit"))
-        lead_off_flags = np.asarray(payload.get("lead_off", [0] * samples.size), dtype=bool)
+        if not isinstance(payload, dict):
+            raise ValueError("JSON ECG file must contain a JSON object with 'samples' or 'samples_mv'.")
+        if "samples" in payload:
+            raw_samples = payload["samples"]
+            units = str(payload.get("units", "adc_12bit"))
+        elif "samples_mv" in payload:
+            # Exported Patient Record sessions already store calibrated millivolt values.
+            raw_samples = payload["samples_mv"]
+            units = "mv"
+        else:
+            raise ValueError(
+                "JSON ECG file is missing 'samples' (AD8232 capture) or 'samples_mv' (Patient Record export)."
+            )
+
+        samples = np.asarray(raw_samples, dtype=np.float64)
+        if samples.ndim != 1 or samples.size == 0:
+            raise ValueError("JSON ECG file contains no 1D samples to analyze.")
+
+        fs = float(payload.get("fs", payload.get("sampling_frequency", 250.0)))
+        lead_config = str(
+            payload.get("lead_config", payload.get("lead_configuration", "AD8232 Single-Lead (RA/LA/LL)"))
+        )
+        lead_off_raw = payload.get("lead_off")
+        if lead_off_raw is None:
+            lead_off_flags = np.zeros(samples.size, dtype=bool)
+        else:
+            lead_off_flags = np.asarray(lead_off_raw, dtype=bool)
+            if lead_off_flags.size != samples.size:
+                lead_off_flags = np.zeros(samples.size, dtype=bool)
+
         raw_adc = samples.copy() if "adc" in units.lower() else None
         signal_mv = ad8232_adc_to_mv(samples) if "adc" in units.lower() else samples
         return {
             "file": file_path.name,
             "fs": fs,
             "units": units,
-            "lead_config": str(payload.get("lead_config", "AD8232 Single-Lead (RA/LA/LL)")),
+            "lead_config": lead_config,
             "invert_polarity": bool(payload.get("invert_polarity", False)),
-            "ground_truth_label": payload.get("label"),
+            "ground_truth_label": payload.get("label") or payload.get("dominant_class"),
             "signal_mv": signal_mv,
             "raw_adc": raw_adc,
             "lead_off": lead_off_flags,
