@@ -270,24 +270,31 @@
             </article>
 
             <article class="card">
-              <h2>2. Connect ESP32 (USB Serial or BLE) / Replay</h2>
+              <h2>2. Connect ESP32 (Browser / Local USB or BLE) / Replay</h2>
               <div class="action-row">
-                <button id="rt-serial-refresh-btn" type="button" class="btn btn-secondary">Refresh COM Ports</button>
-                <select id="rt-serial-ports" aria-label="ESP32 USB Serial COM Port">
-                  <option value="">-- Click Refresh COM Ports --</option>
-                </select>
-                <label for="rt-serial-baud" class="visually-hidden">Baud Rate</label>
-                <input id="rt-serial-baud" type="number" value="115200" min="9600" max="921600" step="100" style="width:105px" aria-label="Serial baud rate">
-                <button id="rt-serial-connect-btn" type="button" class="btn btn-primary">Connect USB Serial</button>
+                <button id="rt-webserial-btn" type="button" class="btn btn-primary">Browser USB Serial (Cloud &amp; Local)</button>
+                <button id="rt-webble-btn" type="button" class="btn btn-secondary">Browser BLE (Cloud &amp; Local)</button>
                 <button id="rt-serial-disconnect-btn" type="button" class="btn btn-danger">Disconnect</button>
               </div>
-              <div class="action-row mt-sm">
-                <button id="rt-ble-scan-btn" type="button" class="btn btn-secondary">Scan BLE</button>
-                <select id="rt-ble-devices" aria-label="Discovered BLE devices">
-                  <option value="">-- Scan for ESP32 BLE devices --</option>
-                </select>
-                <button id="rt-ble-connect-btn" type="button" class="btn btn-secondary">Connect BLE</button>
-              </div>
+              <details class="mt-sm">
+                <summary class="muted" style="cursor:pointer;">Localhost Server COM / BLE Controls (when running on your own PC)</summary>
+                <div class="action-row mt-sm">
+                  <button id="rt-serial-refresh-btn" type="button" class="btn btn-secondary">Refresh COM Ports</button>
+                  <select id="rt-serial-ports" aria-label="ESP32 USB Serial COM Port">
+                    <option value="">-- Click Refresh COM Ports --</option>
+                  </select>
+                  <label for="rt-serial-baud" class="visually-hidden">Baud Rate</label>
+                  <input id="rt-serial-baud" type="number" value="115200" min="9600" max="921600" step="100" style="width:105px" aria-label="Serial baud rate">
+                  <button id="rt-serial-connect-btn" type="button" class="btn btn-secondary">Connect Server COM</button>
+                </div>
+                <div class="action-row mt-sm">
+                  <button id="rt-ble-scan-btn" type="button" class="btn btn-secondary">Scan Server BLE</button>
+                  <select id="rt-ble-devices" aria-label="Discovered BLE devices">
+                    <option value="">-- Scan for ESP32 BLE devices --</option>
+                  </select>
+                  <button id="rt-ble-connect-btn" type="button" class="btn btn-secondary">Connect Server BLE</button>
+                </div>
+              </details>
               <div class="inline-form mt-sm">
                 <label for="rt-replay-select">Safe Hardware-Free Test Replay:</label>
                 <select id="rt-replay-select"></select>

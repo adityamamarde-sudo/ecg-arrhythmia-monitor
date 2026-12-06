@@ -156,6 +156,13 @@ def test_fastapi_endpoints():
             assert r_serial.status_code == 200
             assert "ports" in r_serial.json()
 
+            r_bs = await client.post("/api/stream/browser-session", json={"action": "start", "mode": "browser_web_serial"})
+            assert r_bs.status_code == 200
+            assert r_bs.json()["connection_state"] == "connected_browser"
+            r_bs_stop = await client.post("/api/stream/browser-session", json={"action": "stop"})
+            assert r_bs_stop.status_code == 200
+            assert r_bs_stop.json()["connection_state"] == "disconnected"
+
     asyncio.run(_run())
 
 

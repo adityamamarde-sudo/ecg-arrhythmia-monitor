@@ -5,10 +5,16 @@ const state = {
   catalog: null,
   lastDatasetReport: null,
   liveBuffer: [],
+  liveRPeaks: [],
   ws: null,
   selectedRecording: null,
   pacemakerEnabled: false,
   pacemakerPulses: [],
+  webSerialPort: null,
+  webSerialReader: null,
+  webSerialActive: false,
+  webBleDevice: null,
+  webBleChar: null,
 };
 
 const VIEW_META = {
@@ -650,6 +656,8 @@ function updateRealtimeUI(msg) {
     const label =
       msg.connection_state === "connected_serial"
         ? "USB Serial"
+        : msg.connection_state === "connected_browser"
+        ? "Browser USB/BLE"
         : msg.connection_state === "connected"
         ? "BLE"
         : msg.connection_state === "replay"
@@ -658,7 +666,7 @@ function updateRealtimeUI(msg) {
     setBadge(
       badge,
       `Stream: ${label}`,
-      label === "USB Serial" || label === "BLE" ? "ok" : label === "Replay" ? "warn" : "neutral"
+      label === "USB Serial" || label === "BLE" || label === "Browser USB/BLE" ? "ok" : label === "Replay" ? "warn" : "neutral"
     );
   }
 
@@ -1034,7 +1042,150 @@ function wireEvents() {
     renderDatasetAnalysis(report);
   });
 
+function parseSerialEcgLineJs(line) {
+  const s = line.trim();
+  if (!s || s.startsWith("#") || s.startsWith("!")) return null;
+  const parts = s.split(",").map((p) => p.trim());
+  if (parts[0].toUpperCase() === "ECG" && parts.length >= 3) {
+    const adc = Number(parts[2]);
+    if (!Number.isFinite(adc)) return null;
+    const lo = (parts.length > 3 && Number(parts[3]) !== 0) || (parts.length > 4 && Number(parts[4]) !== 0);
+    return { adc, lo };
+  }
+  if (parts.length === 1) {
+    const adc = Number(parts[0]);
+    return Number.isFinite(adc) ? { adc, lo: false } : null;
+  }
+  return null;
+}
+
+async function stopBrowserStreams() {
+  state.webSerialActive = false;
+  if (state.webSerialReader) {
+    try { await state.webSerialReader.cancel(); } catch {}
+    state.webSerialReader = null;
+  }
+  if (state.webSerialPort) {
+    try { await state.webSerialPort.close(); } catch {}
+    state.webSerialPort = null;
+  }
+  if (state.webBleChar) {
+    try { await state.webBleChar.stopNotifications(); } catch {}
+    state.webBleChar = null;
+  }
+  if (state.webBleDevice && state.webBleDevice.gatt && state.webBleDevice.gatt.connected) {
+    try { state.webBleDevice.gatt.disconnect(); } catch {}
+  }
+  state.webBleDevice = null;
+}
+
+async function startBrowserWebSerial() {
+  if (!("serial" in navigator)) {
+    alert("Browser Web Serial requires Chrome or Edge on desktop over HTTPS or localhost.");
+    return;
+  }
+  await stopBrowserStreams();
+  const baudRate = Number(document.getElementById("rt-serial-baud").value || 115200);
+  try {
+    const port = await navigator.serial.requestPort();
+    await port.open({ baudRate });
+    state.webSerialPort = port;
+    state.webSerialActive = true;
+    state.liveBuffer = [];
+    state.liveRPeaks = [];
+
+    await apiJson("/api/stream/browser-session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "start", mode: "browser_web_serial", sampling_rate_hz: 250 }),
+    });
+    refreshOverview();
+    announce("Connected via Browser Web Serial.");
+
+    const decoder = new TextDecoderStream();
+    const pipeDone = port.readable.pipeTo(decoder.writable).catch(() => {});
+    const reader = decoder.readable.getReader();
+    state.webSerialReader = reader;
+
+    let buf = "";
+    let batch = [];
+    let batchLo = false;
+    while (state.webSerialActive) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += value;
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() || "";
+      for (const ln of lines) {
+        const parsed = parseSerialEcgLineJs(ln);
+        if (!parsed) continue;
+        batch.push(parsed.adc);
+        batchLo = batchLo || parsed.lo;
+        if (batch.length >= 25) {
+          if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+            state.ws.send(JSON.stringify({ type: "browser_adc_batch", samples_adc: batch, lead_off: batchLo }));
+          }
+          batch = [];
+          batchLo = false;
+        }
+      }
+    }
+    await pipeDone;
+  } catch (err) {
+    if (err && err.name !== "NotFoundError") {
+      alert(`Browser Web Serial error: ${err.message}`);
+    }
+  }
+}
+
+async function startBrowserWebBluetooth() {
+  if (!("bluetooth" in navigator)) {
+    alert("Browser Web Bluetooth requires Chrome or Edge with Bluetooth enabled over HTTPS or localhost.");
+    return;
+  }
+  await stopBrowserStreams();
+  const ECG_SVC = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
+  const ECG_CHAR = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+  try {
+    const dev = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [ECG_SVC] }],
+      optionalServices: [ECG_SVC],
+    });
+    state.webBleDevice = dev;
+    state.liveBuffer = [];
+    state.liveRPeaks = [];
+
+    const server = await dev.gatt.connect();
+    const svc = await server.getPrimaryService(ECG_SVC);
+    const ch = await svc.getCharacteristic(ECG_CHAR);
+    state.webBleChar = ch;
+
+    await apiJson("/api/stream/browser-session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "start", mode: "browser_web_ble", sampling_rate_hz: 250 }),
+    });
+    refreshOverview();
+
+    ch.addEventListener("characteristicvaluechanged", (ev) => {
+      const dv = ev.target.value;
+      const arr = Array.from(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength));
+      if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+        state.ws.send(JSON.stringify({ type: "browser_ble_packet", bytes: arr }));
+      }
+    });
+    await ch.startNotifications();
+    announce("Connected via Browser Web Bluetooth.");
+  } catch (err) {
+    if (err && err.name !== "NotFoundError") {
+      alert(`Browser BLE error: ${err.message}`);
+    }
+  }
+}
+
   // Real-time USB Serial, BLE & Recording controls
+  document.getElementById("rt-webserial-btn").addEventListener("click", startBrowserWebSerial);
+  document.getElementById("rt-webble-btn").addEventListener("click", startBrowserWebBluetooth);
   document.getElementById("rt-serial-refresh-btn").addEventListener("click", refreshSerialPorts);
   document.getElementById("rt-serial-connect-btn").addEventListener("click", async () => {
     const port = document.getElementById("rt-serial-ports").value;
@@ -1056,6 +1207,12 @@ function wireEvents() {
     }
   });
   document.getElementById("rt-serial-disconnect-btn").addEventListener("click", async () => {
+    await stopBrowserStreams();
+    await apiJson("/api/stream/browser-session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "stop", mode: "browser_web_serial" }),
+    });
     await apiJson("/api/serial/disconnect", { method: "POST" });
     await apiJson("/api/ble/disconnect", { method: "POST" });
     refreshRealtimeSnapshot();

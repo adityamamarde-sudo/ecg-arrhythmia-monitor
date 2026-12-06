@@ -3,9 +3,12 @@
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 import time
 from typing import Any, Dict, List, Optional
+
+import numpy as np
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -36,6 +39,7 @@ from ml.config import (
 )
 from ml.dataset_audit import run_dataset_audit
 from ml.hardware_validation import validate_ad8232_recordings
+from ml.preprocessing import ad8232_adc_to_mv
 from ml.stage2_registry import get_stage2_registry_status
 
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
@@ -77,6 +81,12 @@ class SerialConnectRequest(BaseModel):
 class SaveAD8232CaptureRequest(BaseModel):
     filename: Optional[str] = None
     ground_truth_label: Optional[str] = None
+
+
+class BrowserStreamSessionRequest(BaseModel):
+    action: str = Field(pattern="^(start|stop)$")
+    mode: str = Field(default="browser_web_serial", pattern="^(browser_web_serial|browser_web_ble)$")
+    sampling_rate_hz: float = Field(default=250.0, ge=50.0, le=1000.0)
 
 
 class PatientCreateRequest(BaseModel):
@@ -641,6 +651,29 @@ def stop_recording(req: RecordingStopRequest) -> Dict[str, Any]:
     return coordinator.stop_recording(save=req.save)
 
 
+@app.post("/api/stream/browser-session")
+async def manage_browser_stream_session(req: BrowserStreamSessionRequest) -> Dict[str, Any]:
+    """Start or stop a Browser Web Serial / Web Bluetooth client-relayed ECG session."""
+    if req.action == "start":
+        coordinator.serial_manager.disconnect()
+        await coordinator.ble_manager.disconnect()
+        coordinator.stream_buffer.reset(orig_fs=req.sampling_rate_hz)
+        coordinator.ble_manager.connection_state = "connected_browser"
+        coordinator.ble_manager.source_mode = req.mode
+        coordinator.ble_manager.device_id = req.mode
+        coordinator.ble_manager.device_name = (
+            "Browser Web Serial" if req.mode == "browser_web_serial" else "Browser Web Bluetooth"
+        )
+        coordinator.ble_manager.lead_config = "AD8232 Chest Single-Lead (RA/LA/LL)"
+        coordinator.ble_manager.connected_at = datetime.now(timezone.utc).isoformat()
+    else:
+        coordinator.ble_manager.connection_state = "disconnected"
+        coordinator.ble_manager.source_mode = "none"
+        coordinator.ble_manager.device_id = None
+        coordinator.ble_manager.device_name = None
+    return coordinator.ble_manager.get_status()
+
+
 @app.websocket("/ws/realtime")
 async def websocket_realtime(ws: WebSocket) -> None:
     await ws.accept()
@@ -648,7 +681,28 @@ async def websocket_realtime(ws: WebSocket) -> None:
     try:
         await ws.send_json({"type": "snapshot", "data": coordinator.get_realtime_state()})
         while True:
-            await ws.receive_text()
+            raw_text = await ws.receive_text()
+            try:
+                msg = json.loads(raw_text)
+            except Exception:
+                continue
+            msg_type = msg.get("type")
+            if msg_type == "browser_adc_batch":
+                samples_adc = msg.get("samples_adc") or []
+                if samples_adc:
+                    adc_arr = np.asarray(samples_adc, dtype=np.float64)
+                    mv_arr = ad8232_adc_to_mv(adc_arr)
+                    coordinator.stream_buffer.ingest_samples(
+                        samples_mv=mv_arr,
+                        lead_off=bool(msg.get("lead_off", False)),
+                        raw_adc=adc_arr,
+                    )
+                    await coordinator.on_stream_packet()
+            elif msg_type == "browser_ble_packet":
+                pkt_bytes = msg.get("bytes") or []
+                if pkt_bytes:
+                    coordinator.stream_buffer.ingest_packet(bytes(pkt_bytes))
+                    await coordinator.on_stream_packet()
     except WebSocketDisconnect:
         coordinator.ws_clients.discard(ws)
     except Exception:
