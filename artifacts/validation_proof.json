@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-06T14:55:23.206084+00:00",
+  "generated_at_utc": "2026-12-06T17:22:28.041455+00:00",
   "model_version": "stage1_v1",
   "estimator_name": "random_forest_balanced",
   "split_safeguards": {

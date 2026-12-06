@@ -205,7 +205,7 @@ def train_stage2_head(
         "preprocessing": config.to_dict(),
         "estimator": pipe,
     }
-    joblib.dump(bundle, head_dir / "model.joblib")
+    joblib.dump(bundle, head_dir / "model.joblib", compress=3)
     result = {
         "target_name": target_name,
         "status": "trained",
