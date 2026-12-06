@@ -105,6 +105,7 @@ class RecordingStartRequest(BaseModel):
 
 class RecordingStopRequest(BaseModel):
     save: bool = True
+    patient_id: Optional[str] = None
 
 
 class PacemakerToggleRequest(BaseModel):
@@ -292,9 +293,16 @@ class RuntimeCoordinator:
             self.recording_state = "recording"
         return self.get_realtime_state()
 
-    def stop_recording(self, save: bool = True) -> Dict[str, Any]:
+    def stop_recording(self, save: bool = True, fallback_patient_id: Optional[str] = None) -> Dict[str, Any]:
         saved_session = None
-        if save and self.recording_patient_id and self.recorded_samples_mv:
+        pid = self.recording_patient_id or (fallback_patient_id.strip() if fallback_patient_id else None)
+        samples_to_save = list(self.recorded_samples_mv)
+        if not samples_to_save and self.recording_state == "idle" and len(self.stream_buffer.samples_mv) >= 250:
+            samples_to_save = list(self.stream_buffer.samples_mv)
+            if self.invert_polarity:
+                samples_to_save = [-v for v in samples_to_save]
+
+        if save and pid and samples_to_save:
             end_utc = datetime.now(timezone.utc).isoformat()
             preds = [e.get("predicted_class") for e in self.recorded_events if e.get("predicted_class")]
             dom = (
@@ -305,13 +313,13 @@ class RuntimeCoordinator:
             conf = float(self.latest_prediction.get("confidence", 0.0)) if self.latest_prediction else 0.0
             stream_stat = self.stream_buffer.get_status()
             saved_session = self.recording_manager.save_session(
-                patient_id=self.recording_patient_id,
+                patient_id=pid,
                 device_id=self.ble_manager.device_id or "ESP32_AD8232",
                 start_timestamp=self.recording_start_utc or end_utc,
                 end_timestamp=end_utc,
                 sampling_frequency=self.stream_buffer.orig_fs,
                 lead_configuration=self.ble_manager.lead_config,
-                samples_mv=self.recorded_samples_mv,
+                samples_mv=samples_to_save,
                 sqi_indicators=self.recorded_sqi_history,
                 model_version=self.inference_engine.model_version,
                 events=self.recorded_events,
@@ -668,7 +676,7 @@ def pause_recording() -> Dict[str, Any]:
 
 @app.post("/api/realtime/recording/stop")
 def stop_recording(req: RecordingStopRequest) -> Dict[str, Any]:
-    return coordinator.stop_recording(save=req.save)
+    return coordinator.stop_recording(save=req.save, fallback_patient_id=req.patient_id)
 
 
 @app.post("/api/stream/browser-session")

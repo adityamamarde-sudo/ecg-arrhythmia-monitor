@@ -1057,7 +1057,7 @@ async function openRecordingDialog(sessionId) {
     c1.appendChild(h1);
     const ul = document.createElement("ul");
     ul.className = "compact-list";
-    rec.latest_measurements.items.slice(0, 8).forEach((it) => {
+    rec.latest_measurements.items.forEach((it) => {
       const li = document.createElement("li");
       li.textContent = `${it.label}: ${it.display_value} (${it.status})`;
       ul.appendChild(li);
@@ -1710,14 +1710,19 @@ async function startBrowserWebBluetooth() {
   });
 
   document.getElementById("rt-stop-rec-btn").addEventListener("click", async () => {
+    const pid = document.getElementById("rt-patient-select").value || null;
     const res = await apiJson("/api/realtime/recording/stop", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ save: true }),
+      body: JSON.stringify({ save: true, patient_id: pid }),
     });
     refreshRealtimeSnapshot();
+    refreshOverview();
     if (res.saved_session) {
       announce(`Saved session ${res.saved_session.session_id}`);
+      alert(`Saved session ${res.saved_session.session_id} (${res.saved_session.duration_sec} s) for patient '${res.saved_session.patient_id}'. View it in Patient Records.`);
+    } else {
+      alert("No ECG samples available to save yet. Connect your ESP32 or start replay first.");
     }
   });
 
