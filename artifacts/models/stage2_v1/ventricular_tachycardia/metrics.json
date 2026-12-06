@@ -1,0 +1,61 @@
+{
+  "target_name": "ventricular_tachycardia",
+  "status": "trained",
+  "spec": {
+    "target_name": "ventricular_tachycardia",
+    "display_name": "Ventricular Tachycardia (Stage 2)",
+    "positive_sources": [
+      "mitdb",
+      "vfdb"
+    ],
+    "description": "Detects verified (VT rhythm segments vs non-VT ECG windows.",
+    "min_positive_windows": 10
+  },
+  "positive_windows_found": 486,
+  "test_evaluation": {
+    "evaluation_split": "held_out_test",
+    "total_samples": 9410,
+    "classes_evaluated": [
+      "negative",
+      "ventricular_tachycardia"
+    ],
+    "classes_present_in_split": [
+      "negative",
+      "ventricular_tachycardia"
+    ],
+    "accuracy": 0.9824,
+    "balanced_accuracy": 0.5,
+    "macro_f1_present_classes": 0.4956,
+    "weighted_f1": 0.9736,
+    "per_class": {
+      "negative": {
+        "precision": 0.9824,
+        "recall": 1.0,
+        "f1_score": 0.9911,
+        "support": 9244
+      },
+      "ventricular_tachycardia": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1_score": 0.0,
+        "support": 166
+      }
+    },
+    "confusion_matrix": {
+      "labels": [
+        "negative",
+        "ventricular_tachycardia"
+      ],
+      "matrix": [
+        [
+          9244,
+          0
+        ],
+        [
+          166,
+          0
+        ]
+      ]
+    }
+  }
+}

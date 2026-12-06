@@ -41,6 +41,7 @@ from ml.dataset_audit import run_dataset_audit
 from ml.hardware_validation import validate_ad8232_recordings
 from ml.preprocessing import ad8232_adc_to_mv
 from ml.stage2_registry import get_stage2_registry_status
+from ml.validation_examples import VALIDATION_PROOF_PATH, generate_validation_proof
 
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
 
@@ -188,6 +189,10 @@ class RuntimeCoordinator:
                 pred = self.inference_engine.predict_window(
                     normalized_window=norm,
                     sqi=sqi,
+                    filtered_window=filtered,
+                    units="mV (AD8232 est.)" if self.ble_manager.source_mode != "recorded_replay" else "mV",
+                    window_label=f"5.0 s live window",
+                    lead_off=bool(win_payload["lead_off"]),
                     is_corrupted_window=bool(win_payload["is_corrupted_window"]),
                     missing_ratio=float(win_payload["missing_ratio"]),
                 )
@@ -319,6 +324,9 @@ class RuntimeCoordinator:
                 dominant_class=str(dom),
                 mean_confidence=conf,
                 source_mode=self.ble_manager.source_mode,
+                latest_measurements=self.latest_prediction.get("measurements") if self.latest_prediction else None,
+                latest_explanation=self.latest_prediction.get("explanation") if self.latest_prediction else None,
+                latest_guidance=self.latest_prediction.get("guidance") if self.latest_prediction else None,
             )
 
         self.recording_state = "idle"
@@ -516,6 +524,18 @@ def reload_model() -> Dict[str, Any]:
 @app.post("/api/model/validate-ad8232")
 def run_ad8232_validation() -> Dict[str, Any]:
     return validate_ad8232_recordings()
+
+
+@app.get("/api/model/validation")
+def get_validation_proof() -> Dict[str, Any]:
+    if VALIDATION_PROOF_PATH.exists():
+        return json.loads(VALIDATION_PROOF_PATH.read_text(encoding="utf-8"))
+    return generate_validation_proof()
+
+
+@app.post("/api/model/validation/refresh")
+def refresh_validation_proof() -> Dict[str, Any]:
+    return generate_validation_proof()
 
 
 @app.get("/api/ble/status")

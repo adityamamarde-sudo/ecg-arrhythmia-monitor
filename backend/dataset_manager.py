@@ -216,20 +216,31 @@ class DatasetManager:
         windows_results: List[Dict[str, Any]] = []
         class_counts: Counter[str] = Counter()
 
+        units_display = "mV (AD8232 est.)" if "adc" in units.lower() else units
         for idx, start in enumerate(range(0, max(0, raw_slice.size - win_orig + 1), max(1, step_orig))):
             end = start + win_orig
             seg = raw_slice[start:end]
             seg_adc = raw_adc_slice[start:end] if raw_adc_slice is not None else None
             seg_lo = bool(np.any(lead_off_slice[start:end])) if lead_off_slice is not None else False
-            _, norm, sqi = preprocess_window(seg, orig_fs=orig_fs, config=cfg, lead_off=seg_lo, raw_adc_values=seg_adc)
-            pred = self.inference_engine.predict_window(norm, sqi=sqi)
+            s_sec = round(start / orig_fs, 2)
+            e_sec = round(end / orig_fs, 2)
+            filt_win, norm, sqi = preprocess_window(seg, orig_fs=orig_fs, config=cfg, lead_off=seg_lo, raw_adc_values=seg_adc)
+            pred = self.inference_engine.predict_window(
+                norm,
+                sqi=sqi,
+                filtered_window=filt_win,
+                units=units_display,
+                window_label=f"5.0 s ({s_sec}–{e_sec} s)",
+                lead_off=seg_lo,
+            )
             pred["window_index"] = idx
-            pred["start_sec"] = round(start / orig_fs, 2)
-            pred["end_sec"] = round(end / orig_fs, 2)
+            pred["start_sec"] = s_sec
+            pred["end_sec"] = e_sec
             windows_results.append(pred)
             class_counts[pred["predicted_class"]] += 1
 
         dominant_class = class_counts.most_common(1)[0][0] if class_counts else "Unclassified – clinical review required"
+        rep_win = next((w for w in windows_results if w["predicted_class"] == dominant_class), windows_results[0] if windows_results else None)
         mean_conf = (
             round(float(np.mean([w["confidence"] for w in windows_results])), 4)
             if windows_results
@@ -239,6 +250,18 @@ class DatasetManager:
             round(float(np.mean([w["sqi"]["score"] for w in windows_results])), 4)
             if windows_results
             else 0.0
+        )
+
+        # Full-slice PQRST measurements for the main waveform panel
+        from ml.measurements import extract_ecg_measurements
+        from ml.preprocessing import compute_sqi
+        full_sqi = compute_sqi(raw_slice, filtered_250, fs=target_fs, lead_off=bool(np.any(lead_off_slice)) if lead_off_slice is not None else False)
+        full_measurements = extract_ecg_measurements(
+            filtered_signal=filtered_250,
+            fs=target_fs,
+            sqi=full_sqi,
+            units=units_display,
+            window_label=f"{round(raw_slice.size / orig_fs, 1)} s recording slice",
         )
 
         # Downsample raw trace to target_fs for clean frontend overlay comparison
@@ -254,7 +277,12 @@ class DatasetManager:
                 "all_channels": all_channels,
                 "orig_fs_hz": orig_fs,
                 "target_fs_hz": target_fs,
-                "units": units,
+                "units": units_display,
+                "filter_settings": (
+                    f"Bandpass {cfg.bandpass_low_hz}–{cfg.bandpass_high_hz} Hz (order {cfg.filter_order})"
+                    + (f" + Notch {cfg.notch_freq_hz} Hz" if cfg.apply_notch else "")
+                ),
+                "preprocessing_version": "parity_v1",
                 "total_duration_sec": total_duration_sec,
                 "slice_start_sec": slice_start_sec,
                 "analyzed_duration_sec": round(raw_slice.size / orig_fs, 2),
@@ -267,6 +295,7 @@ class DatasetManager:
                 "filtered_values": [round(float(x), 5) for x in filtered_250.tolist()],
             },
             "beats": beats,
+            "measurements": full_measurements,
             "expert_annotations": {
                 "beats": expert_beats,
                 "rhythms": expert_rhythms,
@@ -276,10 +305,15 @@ class DatasetManager:
                 "model_version": self.inference_engine.model_version,
                 "windows_analyzed": len(windows_results),
                 "dominant_class": dominant_class,
-                "dominant_display_name": STAGE1_DISPLAY_NAMES.get(dominant_class, dominant_class),
+                "dominant_display_name": (
+                    rep_win["display_name"]
+                    if rep_win is not None
+                    else STAGE1_DISPLAY_NAMES.get(dominant_class, dominant_class)
+                ),
                 "mean_confidence": mean_conf,
                 "mean_sqi": mean_sqi,
                 "class_counts": dict(class_counts),
+                "representative_window": rep_win,
                 "limitations": [
                     "Educational/research screening prototype — not a medical diagnostic device.",
                     "Single-lead analysis cannot diagnose myocardial infarction or replace 12-lead clinical ECG.",

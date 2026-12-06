@@ -1,12 +1,12 @@
 {
-  "generated_at_utc": "2026-12-06T12:38:54.191648+00:00",
+  "generated_at_utc": "2026-12-06T15:02:08.732120+00:00",
   "status": "validated",
   "model_version": "stage1_v1",
   "recordings_dir": "C:\\Users\\DELL\\.gemini\\antigravity\\scratch\\ecg-arrhythmia-monitor\\data\\ad8232_recordings",
-  "recording_count": 8,
+  "recording_count": 9,
   "overall_prediction_counts": {
-    "normal_rhythm": 63,
-    "Unclassified \u2013 clinical review required": 25
+    "normal_rhythm": 69,
+    "Unclassified \u2013 clinical review required": 30
   },
   "per_recording": [
     {
@@ -123,6 +123,21 @@
       "prediction_counts": {
         "Unclassified \u2013 clinical review required": 7,
         "normal_rhythm": 4
+      },
+      "ground_truth_label": null
+    },
+    {
+      "file": "ad8232_capture_20261206_130832.csv",
+      "orig_fs_hz": 250.0,
+      "units": "adc_12bit",
+      "lead_config": "AD8232 Chest Single-Lead (RA/LA/LL)",
+      "total_windows": 11,
+      "mean_sqi": 1.0,
+      "mean_hr_bpm": 73.7,
+      "uncertain_windows": 5,
+      "prediction_counts": {
+        "Unclassified \u2013 clinical review required": 5,
+        "normal_rhythm": 6
       },
       "ground_truth_label": null
     }

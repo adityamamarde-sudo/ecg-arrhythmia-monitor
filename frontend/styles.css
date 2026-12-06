@@ -237,6 +237,35 @@ main {
   margin-bottom: 1rem;
 }
 
+.analysis-layout {
+  display: grid;
+  grid-template-columns: minmax(420px, 1.65fr) minmax(300px, 1fr);
+  gap: 1rem;
+  margin-bottom: 1rem;
+  align-items: start;
+}
+
+.explain-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.urgency-box {
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.45rem;
+  margin-bottom: 0.6rem;
+  font-size: 0.86rem;
+}
+.urgency-routine_followup { background: var(--ok-bg); border: 1px solid var(--accent-teal); color: #ccfbf1; }
+.urgency-prompt_assessment { background: var(--warn-bg); border: 1px solid var(--accent-amber); color: #fef3c7; }
+.urgency-emergency_warning { background: var(--danger-bg); border: 1px solid var(--danger-red); color: #fee2e2; }
+
+@media (max-width: 1080px) {
+  .analysis-layout { grid-template-columns: 1fr; }
+}
+
 .card {
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);

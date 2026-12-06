@@ -1,4 +1,4 @@
-"""Offline-trained Stage 1 & Stage 2 model loader and live inference engine."""
+"""Offline-trained Stage 1 & Stage 2 model loader and explainable live inference engine."""
 
 import json
 from pathlib import Path
@@ -7,8 +7,10 @@ from typing import Any, Dict, List, Optional
 import joblib
 import numpy as np
 
+from backend.clinical_guidance import build_educational_guidance
 from ml.config import (
     DEFAULT_PREPROCESSING,
+    POOR_QUALITY_LABEL,
     PreprocessingConfig,
     STAGE1_DISPLAY_NAMES,
     STAGE1_MODEL_DIR,
@@ -16,14 +18,16 @@ from ml.config import (
     STAGE2_MODEL_DIR,
     UNCERTAIN_LABEL,
 )
+from ml.explainability import explain_stage1_prediction
 from ml.features import extract_window_features, features_dict_to_vector
 from ml.hardware_validation import classify_window_with_uncertainty
+from ml.measurements import extract_ecg_measurements
 from ml.preprocessing import SQIResult
 from ml.stage2_registry import load_stage2_heads
 
 
 class ModelInferenceEngine:
-    """Loads saved offline artifacts and runs calibrated, uncertainty-gated inference."""
+    """Loads saved offline artifacts and runs explainable, uncertainty-gated inference."""
 
     def __init__(
         self,
@@ -58,9 +62,16 @@ class ModelInferenceEngine:
         card_path = self.stage1_dir / "model_card.json"
         self.model_card = json.loads(card_path.read_text(encoding="utf-8")) if card_path.exists() else None
 
-        self.stage2_heads = load_stage2_heads(self.stage2_dir)
-        for head in self.stage2_heads.values():
-            self._set_single_thread_inference(head.get("estimator"))
+        raw_heads = load_stage2_heads(self.stage2_dir)
+        self.stage2_heads = {}
+        for target_name, head in raw_heads.items():
+            metrics_file = self.stage2_dir / target_name / "metrics.json"
+            if metrics_file.exists():
+                m = json.loads(metrics_file.read_text(encoding="utf-8"))
+                per_cls = m.get("test_evaluation", {}).get("per_class", {}).get(target_name, {})
+                if float(per_cls.get("f1_score", 0.0)) > 0.0 and int(per_cls.get("support", 0)) > 0:
+                    self._set_single_thread_inference(head.get("estimator"))
+                    self.stage2_heads[target_name] = head
         return self.bundle is not None
 
     @staticmethod
@@ -93,16 +104,35 @@ class ModelInferenceEngine:
         self,
         normalized_window: np.ndarray,
         sqi: SQIResult,
+        filtered_window: Optional[np.ndarray] = None,
+        units: str = "mV",
+        window_label: str = "5.0 s analysis window",
+        lead_off: bool = False,
         is_corrupted_window: bool = False,
         missing_ratio: float = 0.0,
     ) -> Dict[str, Any]:
-        """Classify a single preprocessed 250 Hz ECG window with strict safety gating."""
+        """Classify a single preprocessed 250 Hz ECG window with measurements, attribution, and guidance."""
+        meas_sig = filtered_window if filtered_window is not None else normalized_window
+        meas_units = units if filtered_window is not None else "normalized (z-score)"
+        measurements = extract_ecg_measurements(
+            filtered_signal=meas_sig,
+            fs=float(self.preprocessing_config.target_fs),
+            sqi=sqi,
+            units=meas_units,
+            window_label=window_label,
+            lead_off=lead_off,
+        )
+
         if is_corrupted_window:
+            guidance = build_educational_guidance(
+                predicted_class="noisy_signal",
+                sqi_acceptable=False,
+            )
             return {
                 "model_loaded": self.is_loaded,
                 "model_version": self.model_version,
                 "predicted_class": UNCERTAIN_LABEL,
-                "display_name": UNCERTAIN_LABEL,
+                "display_name": POOR_QUALITY_LABEL,
                 "raw_top_class": None,
                 "confidence": 0.0,
                 "is_uncertain": True,
@@ -110,6 +140,9 @@ class ModelInferenceEngine:
                 "hr_bpm": 0.0,
                 "probabilities": {},
                 "stage2_findings": [],
+                "measurements": measurements,
+                "explanation": None,
+                "guidance": guidance,
                 "reason": (
                     f"Incomplete/corrupted stream window ({missing_ratio:.1%} missing samples); "
                     "not classified as reliable."
@@ -120,6 +153,7 @@ class ModelInferenceEngine:
             }
 
         if not self.is_loaded or self.bundle is None:
+            guidance = build_educational_guidance(predicted_class="uncertain", sqi_acceptable=sqi.is_acceptable)
             return {
                 "model_loaded": False,
                 "model_version": "untrained",
@@ -129,9 +163,12 @@ class ModelInferenceEngine:
                 "confidence": 0.0,
                 "is_uncertain": True,
                 "sqi": sqi.to_dict(),
-                "hr_bpm": 0.0,
+                "hr_bpm": measurements["by_key"]["hr_avg"]["value"] or 0.0,
                 "probabilities": {},
                 "stage2_findings": [],
+                "measurements": measurements,
+                "explanation": None,
+                "guidance": guidance,
                 "reason": "No trained Stage 1 model found on disk. Run offline training first.",
                 "limitations": [
                     "Research screening prototype — not for clinical diagnosis or treatment.",
@@ -147,12 +184,24 @@ class ModelInferenceEngine:
             config=self.preprocessing_config,
         )
         pred_key = res["predicted_class"]
-        display_name = STAGE1_DISPLAY_NAMES.get(pred_key, pred_key)
+        if not sqi.is_acceptable:
+            display_name = POOR_QUALITY_LABEL
+        else:
+            display_name = STAGE1_DISPLAY_NAMES.get(pred_key, pred_key)
+
+        feats = extract_window_features(normalized_window, fs=float(self.preprocessing_config.target_fs))
+        explanation: Optional[Dict[str, Any]] = None
+        if sqi.is_acceptable and res.get("probabilities"):
+            explanation = explain_stage1_prediction(
+                bundle=self.bundle,
+                feature_dict=feats,
+                probabilities=res["probabilities"],
+                target_class=res.get("raw_top_class") or pred_key,
+            )
 
         # Optional modular Stage 2 rhythm head evaluations (only on acceptable SQI)
         stage2_findings: List[Dict[str, Any]] = []
         if sqi.is_acceptable and self.stage2_heads:
-            feats = extract_window_features(normalized_window, fs=float(self.preprocessing_config.target_fs))
             X = features_dict_to_vector(feats).reshape(1, -1)
             for target_name, head_bundle in self.stage2_heads.items():
                 est = head_bundle["estimator"]
@@ -167,6 +216,15 @@ class ModelInferenceEngine:
                             "probability": round(prob, 4),
                         })
 
+        hr_val = measurements["by_key"]["hr_avg"]["value"] or res.get("hr_bpm", 0.0)
+        guidance = build_educational_guidance(
+            predicted_class=pred_key,
+            raw_top_class=res.get("raw_top_class"),
+            stage2_findings=stage2_findings,
+            hr_bpm=hr_val,
+            sqi_acceptable=sqi.is_acceptable,
+        )
+
         return {
             "model_loaded": True,
             "model_version": self.model_version,
@@ -178,12 +236,15 @@ class ModelInferenceEngine:
             "normalized_entropy": res.get("normalized_entropy", 0.0),
             "is_uncertain": res.get("is_uncertain", True),
             "sqi": sqi.to_dict(),
-            "hr_bpm": res.get("hr_bpm", 0.0),
+            "hr_bpm": hr_val,
             "probabilities": res.get("probabilities", {}),
             "stage2_findings": stage2_findings,
+            "measurements": measurements,
+            "explanation": explanation,
+            "guidance": guidance,
             "reason": res.get("reason", ""),
             "limitations": [
                 "Educational/research single-lead ECG screening prototype — not a clinically validated diagnostic device.",
-                "Uncertain or out-of-distribution patterns require clinical review.",
+                "Normal single-lead findings do not rule out all cardiac conditions; uncertain patterns require clinical review.",
             ],
         }

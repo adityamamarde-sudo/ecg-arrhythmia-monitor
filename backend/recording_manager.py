@@ -35,6 +35,9 @@ class RecordingManager:
         dominant_class: str,
         mean_confidence: float,
         source_mode: str = "live_ble",
+        latest_measurements: Optional[Dict[str, Any]] = None,
+        latest_explanation: Optional[Dict[str, Any]] = None,
+        latest_guidance: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         session_id = f"rec_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
         payload = {
@@ -53,6 +56,9 @@ class RecordingManager:
             "model_version": model_version,
             "dominant_class": dominant_class,
             "mean_confidence": round(float(mean_confidence), 4),
+            "latest_measurements": latest_measurements,
+            "latest_explanation": latest_explanation,
+            "latest_guidance": latest_guidance,
             "events": events,
             "warnings": warnings,
             "missing_data_indicators": missing_data_indicators,

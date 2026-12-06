@@ -38,6 +38,10 @@ const VIEW_META = {
     title: "Model Performance & Dataset Audit",
     subtitle: "Verified WFDB labels, patient-wise splits, Stage 2 registry & AD8232 validation",
   },
+  validation: {
+    title: "Independent Model Validation & Proof",
+    subtitle: "Untouched held-out test metrics, ROC-AUC, and real waveform proof inspection",
+  },
   pacemaker: {
     title: "Pacemaker Connection (Simulation Only)",
     subtitle: "Synthetic visual-only pacing marker demo — zero hardware stimulation",
@@ -107,6 +111,7 @@ function switchView(viewId) {
   }
   if (viewId === "records") refreshRecordsView();
   if (viewId === "performance") refreshPerformanceView();
+  if (viewId === "validation") refreshValidationView();
   if (viewId === "pacemaker") refreshPacemakerSim();
   if (viewId === "settings") refreshSettings();
 }
@@ -174,6 +179,17 @@ function drawEcgCanvas(canvasId, samples, options = {}) {
   const toX = (idx) => (idx / (samples.length - 1)) * (w - 16) + 8;
   const toY = (val) => h - 14 - ((val - minV) / (maxV - minV)) * (h - 28);
 
+  // Highlight abnormal / premature beats
+  if (options.abnormalBeats && options.abnormalBeats.length) {
+    ctx.fillStyle = "rgba(239, 68, 68, 0.16)";
+    options.abnormalBeats.forEach((bIdx) => {
+      if (bIdx >= 0 && bIdx < samples.length) {
+        const cx = toX(bIdx);
+        ctx.fillRect(Math.max(0, cx - 18), 0, 36, h);
+      }
+    });
+  }
+
   // Waveform stroke
   ctx.strokeStyle = options.color || "#14b8a6";
   ctx.lineWidth = 1.8;
@@ -186,6 +202,30 @@ function drawEcgCanvas(canvasId, samples, options = {}) {
     else ctx.lineTo(x, y);
   }
   ctx.stroke();
+
+  // Optional PQRST markers
+  if (options.waveMarkers) {
+    const markerSpecs = [
+      { key: "p_peaks", color: "#38bdf8", label: "P" },
+      { key: "q_points", color: "#a78bfa", label: "Q" },
+      { key: "s_points", color: "#a78bfa", label: "S" },
+      { key: "t_peaks", color: "#2dd4bf", label: "T" },
+    ];
+    ctx.font = "10px monospace";
+    markerSpecs.forEach((ms) => {
+      const pts = options.waveMarkers[ms.key] || [];
+      ctx.fillStyle = ms.color;
+      pts.slice(0, 40).forEach((p) => {
+        if (p >= 0 && p < samples.length) {
+          const x = toX(p);
+          const y = toY(samples[p]);
+          ctx.beginPath();
+          ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+    });
+  }
 
   // Optional detected R-peaks
   if (options.rPeaks && options.rPeaks.length) {
@@ -460,6 +500,164 @@ function populateRecordDropdown() {
   });
 }
 
+function renderMeasuredFeaturesTable(tbodyId, measurements) {
+  const tbody = document.getElementById(tbodyId);
+  if (!tbody) return;
+  tbody.innerHTML = "";
+  if (!measurements || !measurements.items || !measurements.items.length) {
+    tbody.innerHTML = `<tr><td colspan="3" class="muted">No measurements extracted yet.</td></tr>`;
+    return;
+  }
+  measurements.items.forEach((it) => {
+    const tr = document.createElement("tr");
+    const tdLabel = document.createElement("td");
+    tdLabel.textContent = `${it.label}`;
+    const tdVal = document.createElement("td");
+    tdVal.textContent = it.display_value;
+    const tdStat = document.createElement("td");
+    const badge = document.createElement("span");
+    const variant = it.status === "reliable" ? "ok" : it.status === "uncertain" ? "warn" : "neutral";
+    badge.className = `badge badge-${variant}`;
+    badge.textContent = it.status;
+    tdStat.appendChild(badge);
+    tr.appendChild(tdLabel);
+    tr.appendChild(tdVal);
+    tr.appendChild(tdStat);
+    tbody.appendChild(tr);
+  });
+}
+
+function renderExplainableCards(prefix, pred, measurements) {
+  const measBox = document.getElementById(`${prefix}-why-measured`);
+  const attrBox = document.getElementById(`${prefix}-why-attribution`);
+  const guideBox = document.getElementById(`${prefix}-guidance-box`);
+  if (!measBox || !attrBox || !guideBox) return;
+
+  // 1. Measured ECG Evidence (strictly separated from model attribution)
+  measBox.innerHTML = "";
+  measBox.classList.remove("muted");
+  const m = measurements || (pred ? pred.measurements : null);
+  if (m && m.by_key) {
+    const k = m.by_key;
+    const ul = document.createElement("ul");
+    ul.className = "compact-list";
+    [
+      `Heart Rate: ${k.hr_avg?.display_value || "--"} (min ${k.hr_min?.display_value || "--"}, max ${k.hr_max?.display_value || "--"})`,
+      `RR Mean / SDNN / RMSSD: ${k.rr_mean?.display_value || "--"} / ${k.rr_std?.display_value || "--"} / ${k.rr_rmssd?.display_value || "--"}`,
+      `QRS Duration: ${k.qrs_duration?.display_value || "--"} (${k.qrs_duration?.status || "unavailable"})`,
+      `P-Wave / PR Interval: ${k.p_amp?.display_value || "--"} / ${k.pr_interval?.display_value || "--"}`,
+      `Premature Beats: ${k.premature_beat_count?.display_value || "--"} · SQI: ${k.sqi_score?.display_value || "--"}`,
+    ].forEach((txt) => {
+      const li = document.createElement("li");
+      li.textContent = txt;
+      ul.appendChild(li);
+    });
+    measBox.appendChild(ul);
+    if (m.unreliable_flags && m.unreliable_flags.length) {
+      const p = document.createElement("p");
+      p.className = "muted mt-sm";
+      p.textContent = `Quality notes: ${m.unreliable_flags.join("; ")}`;
+      measBox.appendChild(p);
+    }
+  } else {
+    measBox.textContent = "Awaiting ECG measurements.";
+  }
+
+  // 2. Model Attribution (44 actual model inputs)
+  attrBox.innerHTML = "";
+  attrBox.classList.remove("muted");
+  const expl = pred ? pred.explanation : null;
+  if (expl && expl.top_supporting_features && expl.top_supporting_features.length) {
+    const meth = document.createElement("p");
+    meth.className = "muted";
+    meth.textContent = `${expl.method} -> ${expl.target_display_name}`;
+    attrBox.appendChild(meth);
+
+    const ul = document.createElement("ul");
+    ul.className = "compact-list";
+    expl.top_supporting_features.forEach((f) => {
+      const li = document.createElement("li");
+      li.textContent = `${f.label} = ${f.model_input_value} (+${f.contribution.toFixed(3)} toward ${expl.target_class})`;
+      ul.appendChild(li);
+    });
+    attrBox.appendChild(ul);
+
+    if (expl.why_not_runner_up && expl.why_not_runner_up.length && expl.runner_up_display_name) {
+      const rp = document.createElement("p");
+      rp.className = "muted mt-sm";
+      rp.textContent = `Why not ${expl.runner_up_display_name}: driven by ${expl.why_not_runner_up.map((r) => `${r.label} (+${r.advantage_over_runner_up.toFixed(3)})`).join(", ")}.`;
+      attrBox.appendChild(rp);
+    }
+    const note = document.createElement("p");
+    note.className = "muted mt-sm";
+    note.textContent = expl.input_scope_note;
+    attrBox.appendChild(note);
+  } else {
+    attrBox.textContent = pred && !pred.sqi?.is_acceptable
+      ? "Model attribution withheld because signal quality failed SQI checks."
+      : "Model attribution unavailable for this window.";
+  }
+
+  // 3. Recommended Next Steps (Condition-specific educational guidance + urgency rules)
+  guideBox.innerHTML = "";
+  guideBox.classList.remove("muted");
+  const g = pred ? pred.guidance : null;
+  if (g) {
+    const urg = document.createElement("div");
+    urg.className = `urgency-box urgency-${g.urgency.level}`;
+    const uStrong = document.createElement("strong");
+    uStrong.textContent = `${g.urgency.label}: `;
+    urg.appendChild(uStrong);
+    urg.appendChild(document.createTextNode(g.urgency.summary));
+    guideBox.appendChild(urg);
+
+    const rows = [
+      ["What it is", g.what_it_is],
+      ["Electrical mechanism", g.electrical_mechanism],
+      ["ECG characteristics", g.common_ecg_characteristics],
+      ["Possible symptoms", g.possible_symptoms],
+      ["Possible causes", g.possible_causes],
+      ["Clinical evaluation", g.clinical_evaluation],
+      ["Clinician approaches", g.treatment_approaches],
+    ];
+    const ul = document.createElement("ul");
+    ul.className = "compact-list";
+    rows.forEach(([k, v]) => {
+      const li = document.createElement("li");
+      const b = document.createElement("strong");
+      b.textContent = `${k}: `;
+      li.appendChild(b);
+      li.appendChild(document.createTextNode(v));
+      ul.appendChild(li);
+    });
+    guideBox.appendChild(ul);
+
+    const red = document.createElement("p");
+    red.className = "safety-note";
+    red.textContent = g.emergency_red_flags;
+    guideBox.appendChild(red);
+
+    if (g.sources && g.sources.length) {
+      const srcP = document.createElement("p");
+      srcP.className = "muted mt-sm";
+      srcP.textContent = "Sources: ";
+      g.sources.forEach((s, idx) => {
+        if (idx > 0) srcP.appendChild(document.createTextNode(" · "));
+        const a = document.createElement("a");
+        a.href = s.url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.style.color = "#38bdf8";
+        a.textContent = s.title;
+        srcP.appendChild(a);
+      });
+      guideBox.appendChild(srcP);
+    }
+  } else {
+    guideBox.textContent = "Awaiting classification.";
+  }
+}
+
 function renderDatasetAnalysis(report) {
   state.lastDatasetReport = report;
   document.getElementById("ds-export-btn").disabled = false;
@@ -467,24 +665,28 @@ function renderDatasetAnalysis(report) {
   const m = report.metadata;
   document.getElementById("ds-meta-source").textContent = m.source_name;
   document.getElementById("ds-meta-channel").textContent = `${m.selected_channel} (from ${m.all_channels.join(", ")})`;
-  document.getElementById("ds-meta-fs").textContent = `${m.orig_fs_hz} Hz -> ${m.target_fs_hz} Hz`;
-  document.getElementById("ds-meta-dur").textContent = `${m.analyzed_duration_sec} s (total ${m.total_duration_sec} s)`;
+  document.getElementById("ds-meta-fs").textContent = `${m.orig_fs_hz} Hz -> ${m.target_fs_hz} Hz (${m.filter_settings || ""})`;
+  document.getElementById("ds-meta-dur").textContent = `${m.analyzed_duration_sec} s (total ${m.total_duration_sec} s) · ${m.units}`;
   document.getElementById("ds-meta-hr").textContent = `${report.beats.beat_count} beats · ${report.beats.hr_bpm} bpm`;
-  document.getElementById("ds-meta-label").textContent = m.record_label || "Beat/rhythm annotations below";
+  document.getElementById("ds-meta-label").textContent = m.record_label || (report.expert_annotations.rhythms.length ? report.expert_annotations.rhythms.map((r) => r.aux_note).join(", ") : "Beat/rhythm annotations overlaid");
 
   const s = report.summary;
+  const repWin = s.representative_window;
   const box = document.getElementById("ds-results-summary");
   box.innerHTML = "";
-  const h = document.createElement("p");
-  h.innerHTML = "";
   const strong = document.createElement("strong");
-  strong.textContent = `Dominant Classification: ${s.dominant_display_name}`;
-  h.appendChild(strong);
-  box.appendChild(h);
+  strong.textContent = s.dominant_display_name;
+  box.appendChild(strong);
 
   const stats = document.createElement("p");
-  stats.textContent = `Windows Analyzed: ${s.windows_analyzed} · Mean Confidence: ${(s.mean_confidence * 100).toFixed(1)}% · Mean SQI: ${(s.mean_sqi * 100).toFixed(0)}% · Model: ${s.model_version}`;
+  stats.textContent = `Windows: ${s.windows_analyzed} · Confidence: ${(s.mean_confidence * 100).toFixed(1)}% · Mean SQI: ${(s.mean_sqi * 100).toFixed(0)}% · Model: ${s.model_version} · Time: ${formatTimeShort(report.analyzed_at_utc)}`;
   box.appendChild(stats);
+
+  if (repWin && repWin.stage2_findings && repWin.stage2_findings.length) {
+    const s2p = document.createElement("p");
+    s2p.textContent = `Stage 2 findings: ${repWin.stage2_findings.map((f) => `${f.display_name} (${(f.probability * 100).toFixed(0)}%)`).join(", ")}`;
+    box.appendChild(s2p);
+  }
 
   const countsP = document.createElement("p");
   countsP.className = "muted";
@@ -500,9 +702,14 @@ function renderDatasetAnalysis(report) {
   drawEcgCanvas("ds-filt-canvas", report.waveform.filtered_values, {
     color: "#14b8a6",
     rPeaks: report.beats.r_peaks,
+    waveMarkers: report.measurements?.wave_markers,
+    abnormalBeats: report.measurements?.abnormal_beat_indices,
     expertBeats: report.expert_annotations.beats,
     durationSec: m.analyzed_duration_sec,
   });
+
+  renderMeasuredFeaturesTable("ds-meas-body", report.measurements);
+  renderExplainableCards("ds", repWin, report.measurements);
 
   const tbody = document.getElementById("ds-win-body");
   tbody.innerHTML = "";
@@ -649,6 +856,15 @@ function updateRealtimeUI(msg) {
     if (p.r_peaks_in_window && state.liveBuffer.length >= 1250) {
       state.liveRPeaks = p.r_peaks_in_window.map((idx) => state.liveBuffer.length - 1250 + idx);
     }
+    if (p.measurements) {
+      renderMeasuredFeaturesTable("rt-meas-body", p.measurements);
+      if (p.measurements.abnormal_beat_indices && state.liveBuffer.length >= 1250) {
+        state.liveAbnormalBeats = p.measurements.abnormal_beat_indices.map((idx) => state.liveBuffer.length - 1250 + idx);
+      } else {
+        state.liveAbnormalBeats = [];
+      }
+    }
+    renderExplainableCards("rt", p, p.measurements);
   }
 
   if (msg.connection_state) {
@@ -676,17 +892,29 @@ function updateRealtimeUI(msg) {
     if (state.liveRPeaks) {
       state.liveRPeaks = state.liveRPeaks.map((p) => p - shift).filter((p) => p >= 0);
     }
+    if (state.liveAbnormalBeats) {
+      state.liveAbnormalBeats = state.liveAbnormalBeats.map((p) => p - shift).filter((p) => p >= 0);
+    }
     if (state.liveBuffer.length > 1500) {
       const trim = state.liveBuffer.length - 1500;
       state.liveBuffer = state.liveBuffer.slice(-1500);
       if (state.liveRPeaks) {
         state.liveRPeaks = state.liveRPeaks.map((p) => p - trim).filter((p) => p >= 0);
       }
+      if (state.liveAbnormalBeats) {
+        state.liveAbnormalBeats = state.liveAbnormalBeats.map((p) => p - trim).filter((p) => p >= 0);
+      }
     }
     if (state.activeView === "realtime") {
-      drawEcgCanvas("rt-ecg-canvas", state.liveBuffer, { rPeaks: state.liveRPeaks || [] });
+      drawEcgCanvas("rt-ecg-canvas", state.liveBuffer, {
+        rPeaks: state.liveRPeaks || [],
+        abnormalBeats: state.liveAbnormalBeats || [],
+      });
     } else if (state.activeView === "overview") {
-      drawEcgCanvas("ov-ecg-canvas", state.liveBuffer, { rPeaks: state.liveRPeaks || [] });
+      drawEcgCanvas("ov-ecg-canvas", state.liveBuffer, {
+        rPeaks: state.liveRPeaks || [],
+        abnormalBeats: state.liveAbnormalBeats || [],
+      });
     }
   }
 
@@ -818,10 +1046,183 @@ async function openRecordingDialog(sessionId) {
   const rec = await apiJson(`/api/recordings/${encodeURIComponent(sessionId)}`);
   state.selectedRecording = rec;
   const meta = document.getElementById("rec-dialog-meta");
-  meta.textContent = `Patient: ${rec.patient_id} · Duration: ${rec.duration_sec} s · Fs: ${rec.sampling_frequency} Hz · Dominant: ${rec.dominant_class} · Model: ${rec.model_version}`;
+  meta.textContent = `Patient: ${rec.patient_id} · Saved: ${formatTimeShort(rec.saved_at_utc || rec.end_timestamp)} · Duration: ${rec.duration_sec} s · Fs: ${rec.sampling_frequency} Hz · Prediction: ${rec.dominant_class} (${((rec.mean_confidence || 0) * 100).toFixed(1)}%) · Model: ${rec.model_version}`;
+  const det = document.getElementById("rec-dialog-details");
+  det.innerHTML = "";
+  if (rec.latest_measurements?.items) {
+    const c1 = document.createElement("div");
+    c1.className = "results-box";
+    const h1 = document.createElement("h3");
+    h1.textContent = "Saved ECG Measurements";
+    c1.appendChild(h1);
+    const ul = document.createElement("ul");
+    ul.className = "compact-list";
+    rec.latest_measurements.items.slice(0, 8).forEach((it) => {
+      const li = document.createElement("li");
+      li.textContent = `${it.label}: ${it.display_value} (${it.status})`;
+      ul.appendChild(li);
+    });
+    c1.appendChild(ul);
+    det.appendChild(c1);
+  }
+  if (rec.latest_explanation?.top_supporting_features) {
+    const c2 = document.createElement("div");
+    c2.className = "results-box";
+    const h2 = document.createElement("h3");
+    h2.textContent = "Saved Model Attribution";
+    c2.appendChild(h2);
+    const ul = document.createElement("ul");
+    ul.className = "compact-list";
+    rec.latest_explanation.top_supporting_features.forEach((f) => {
+      const li = document.createElement("li");
+      li.textContent = `${f.label} = ${f.model_input_value} (+${f.contribution.toFixed(3)})`;
+      ul.appendChild(li);
+    });
+    c2.appendChild(ul);
+    det.appendChild(c2);
+  }
   const dlg = document.getElementById("recording-dialog");
   dlg.showModal();
   drawEcgCanvas("rec-dialog-canvas", rec.samples_mv.slice(0, 3000));
+}
+
+async function refreshValidationView() {
+  const data = await apiJson("/api/model/validation");
+  state.validationData = data;
+  const sg = data.split_safeguards || {};
+  const te = data.test_evaluation;
+  document.getElementById("mv-safeguards").textContent =
+    `Model: ${data.model_version} (${data.estimator_name}) · Strategy: ${sg.split_strategy} · Test Subjects: ${sg.test_subject_count} (${sg.test_record_count} records, ${te.total_samples} windows) · Accuracy: ${(te.accuracy * 100).toFixed(1)}% · Macro-F1: ${(te.macro_f1_present_classes * 100).toFixed(1)}% · Macro ROC-AUC: ${data.macro_roc_auc ?? "--"}`;
+
+  const cont = document.getElementById("mv-metrics-container");
+  cont.innerHTML = "";
+  const wrap = document.createElement("div");
+  wrap.className = "table-wrapper";
+  const tbl = document.createElement("table");
+  tbl.innerHTML = `<caption>Untouched held-out test per-class metrics &amp; one-vs-rest ROC-AUC</caption><thead><tr><th scope="col">Class</th><th scope="col">Precision</th><th scope="col">Recall</th><th scope="col">F1-Score</th><th scope="col">ROC-AUC (OvR)</th><th scope="col">Test Support</th></tr></thead><tbody></tbody>`;
+  const tb = tbl.querySelector("tbody");
+  Object.entries(te.per_class).forEach(([cls, v]) => {
+    const auc = data.roc_auc_ovr ? data.roc_auc_ovr[cls] : null;
+    const tr = document.createElement("tr");
+    [cls, v.precision.toFixed(3), v.recall.toFixed(3), v.f1_score.toFixed(3), auc !== null && auc !== undefined ? auc.toFixed(3) : "N/A", String(v.support)].forEach((val) => {
+      const td = document.createElement("td");
+      td.textContent = val;
+      tr.appendChild(td);
+    });
+    tb.appendChild(tr);
+  });
+  wrap.appendChild(tbl);
+  cont.appendChild(wrap);
+
+  // Confusion matrix
+  const cmWrap = document.createElement("div");
+  cmWrap.className = "table-wrapper mt-md";
+  const cmTbl = document.createElement("table");
+  const labels = te.confusion_matrix.labels;
+  let headHtml = `<caption>Held-out Test Confusion Matrix (Rows = Ground Truth, Columns = Predicted)</caption><thead><tr><th scope="col">True \\ Pred</th>`;
+  labels.forEach((l) => { headHtml += `<th scope="col">${l}</th>`; });
+  headHtml += `</tr></thead><tbody></tbody>`;
+  cmTbl.innerHTML = headHtml;
+  const cmBody = cmTbl.querySelector("tbody");
+  te.confusion_matrix.matrix.forEach((row, idx) => {
+    const tr = document.createElement("tr");
+    const th = document.createElement("th");
+    th.scope = "row";
+    th.textContent = labels[idx];
+    tr.appendChild(th);
+    row.forEach((cell) => {
+      const td = document.createElement("td");
+      td.textContent = String(cell);
+      tr.appendChild(td);
+    });
+    cmBody.appendChild(tr);
+  });
+  cmWrap.appendChild(cmTbl);
+  cont.appendChild(cmWrap);
+
+  renderValidationExamples();
+}
+
+function renderValidationExamples() {
+  const data = state.validationData;
+  const tbody = document.getElementById("mv-examples-body");
+  if (!tbody || !data) return;
+  const filterVal = document.getElementById("mv-filter").value;
+  tbody.innerHTML = "";
+  const list = (data.examples || []).filter((ex) => filterVal === "all" || ex.category === filterVal);
+  if (!list.length) {
+    tbody.innerHTML = `<tr><td colspan="7" class="muted">No examples in this category.</td></tr>`;
+    return;
+  }
+  list.forEach((ex) => {
+    const tr = document.createElement("tr");
+    [
+      ex.category.replace("_", " "),
+      `${ex.dataset_id}/${ex.record_name} (${ex.start_sec}–${ex.end_sec}s)`,
+      ex.ground_truth_display,
+      ex.predicted_display,
+      `${(ex.confidence * 100).toFixed(1)}% / ${(ex.sqi.score * 100).toFixed(0)}%`,
+      ex.is_uncertain ? "Uncertain" : ex.is_correct ? "Correct" : "Incorrect",
+    ].forEach((val) => {
+      const td = document.createElement("td");
+      td.textContent = val;
+      tr.appendChild(td);
+    });
+    const actTd = document.createElement("td");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-secondary";
+    btn.textContent = "Inspect Proof";
+    btn.addEventListener("click", () => openProofDialog(ex));
+    actTd.appendChild(btn);
+    tr.appendChild(actTd);
+    tbody.appendChild(tr);
+  });
+}
+
+function openProofDialog(ex) {
+  document.getElementById("proof-dialog-meta").textContent =
+    `${ex.dataset_id.toUpperCase()} Record ${ex.record_name} (${ex.channel_name}, ${ex.orig_fs_hz} Hz, ${ex.start_sec}–${ex.end_sec} s) · True: ${ex.ground_truth_display} · Predicted: ${ex.predicted_display} (${(ex.confidence * 100).toFixed(1)}%, SQI ${(ex.sqi.score * 100).toFixed(0)}%)`;
+
+  renderMeasuredFeaturesTable("proof-meas-body", ex.measurements);
+
+  const box = document.getElementById("proof-expl-box");
+  box.innerHTML = "";
+  const expl = ex.explanation;
+  if (expl && expl.top_supporting_features) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = expl.method;
+    box.appendChild(p);
+    const ul = document.createElement("ul");
+    ul.className = "compact-list";
+    expl.top_supporting_features.forEach((f) => {
+      const li = document.createElement("li");
+      li.textContent = `${f.label} = ${f.model_input_value} (+${f.contribution.toFixed(3)})`;
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+    const note = document.createElement("p");
+    note.className = "muted mt-sm";
+    note.textContent = expl.input_scope_note;
+    box.appendChild(note);
+  }
+  if (ex.guidance) {
+    const g = ex.guidance;
+    const urg = document.createElement("div");
+    urg.className = `urgency-box urgency-${g.urgency.level} mt-sm`;
+    urg.textContent = `${g.urgency.label}: ${g.urgency.summary}`;
+    box.appendChild(urg);
+  }
+
+  const dlg = document.getElementById("proof-dialog");
+  dlg.showModal();
+  drawEcgCanvas("proof-dialog-canvas", ex.waveform_filtered_250hz, {
+    color: "#14b8a6",
+    rPeaks: ex.measurements?.wave_markers?.r_peaks,
+    waveMarkers: ex.measurements?.wave_markers,
+    abnormalBeats: ex.measurements?.abnormal_beat_indices,
+  });
 }
 
 async function refreshPerformanceView() {
@@ -1363,6 +1764,14 @@ async function startBrowserWebBluetooth() {
   document.getElementById("pr-search").addEventListener("input", refreshRecordsView);
 
   document.getElementById("mp-refresh-btn").addEventListener("click", refreshPerformanceView);
+  document.getElementById("mv-filter").addEventListener("change", renderValidationExamples);
+  document.getElementById("mv-refresh-btn").addEventListener("click", async () => {
+    state.validationData = await apiJson("/api/model/validation/refresh", { method: "POST" });
+    refreshValidationView();
+  });
+  document.getElementById("proof-dialog-close").addEventListener("click", () => {
+    document.getElementById("proof-dialog").close();
+  });
   document.getElementById("mp-run-hw-val-btn").addEventListener("click", async () => {
     const hw = await apiJson("/api/model/validate-ad8232", { method: "POST" });
     renderHardwareValidation(hw);

@@ -25,15 +25,17 @@ STAGE1_CLASSES: List[str] = [
 ]
 
 STAGE1_DISPLAY_NAMES: Dict[str, str] = {
-    "normal_rhythm": "Normal Rhythm",
-    "atrial_fibrillation": "Atrial Fibrillation",
-    "pvc": "Premature Ventricular Contraction (PVC)",
-    "sv_ectopic": "Supraventricular Ectopic Beats",
-    "other_abnormal": "Other Abnormal Rhythm",
-    "noisy_signal": "Noisy / Unreadable Signal",
+    "normal_rhythm": "Pattern consistent with normal sinus rhythm",
+    "atrial_fibrillation": "Possible Atrial Fibrillation (AF)",
+    "pvc": "Possible PVC – Premature Ventricular Contraction",
+    "sv_ectopic": "Possible PAC / Supraventricular Ectopic Beats",
+    "other_abnormal": "Abnormal rhythm detected – specific type uncertain",
+    "noisy_signal": "Unreliable ECG – reacquire signal",
 }
 
 UNCERTAIN_LABEL = "Unclassified – clinical review required"
+POOR_QUALITY_LABEL = "Unreliable ECG – reacquire signal"
+UNCERTAIN_ABNORMAL_LABEL = "Abnormal rhythm detected – specific type uncertain"
 
 STAGE2_TARGETS: List[str] = [
     "atrial_flutter",

@@ -12,10 +12,10 @@
     "description": "Detects rate extremes (<50 bpm bradycardia or >110 bpm tachycardia) or explicit (B/(SBR/(T rhythm annotations on acceptable-SQI windows.",
     "min_positive_windows": 10
   },
-  "positive_windows_found": 624,
+  "positive_windows_found": 5264,
   "test_evaluation": {
     "evaluation_split": "held_out_test",
-    "total_samples": 1305,
+    "total_samples": 9410,
     "classes_evaluated": [
       "negative",
       "bradycardia_tachycardia"
@@ -24,22 +24,22 @@
       "negative",
       "bradycardia_tachycardia"
     ],
-    "accuracy": 0.8812,
-    "balanced_accuracy": 0.5183,
-    "macro_f1_present_classes": 0.5202,
-    "weighted_f1": 0.8701,
+    "accuracy": 0.895,
+    "balanced_accuracy": 0.6544,
+    "macro_f1_present_classes": 0.703,
+    "weighted_f1": 0.8733,
     "per_class": {
       "negative": {
-        "precision": 0.9231,
-        "recall": 0.95,
-        "f1_score": 0.9364,
-        "support": 1201
+        "precision": 0.8966,
+        "recall": 0.9918,
+        "f1_score": 0.9418,
+        "support": 8060
       },
       "bradycardia_tachycardia": {
-        "precision": 0.1304,
-        "recall": 0.0865,
-        "f1_score": 0.104,
-        "support": 104
+        "precision": 0.8664,
+        "recall": 0.317,
+        "f1_score": 0.4642,
+        "support": 1350
       }
     },
     "confusion_matrix": {
@@ -49,12 +49,12 @@
       ],
       "matrix": [
         [
-          1141,
-          60
+          7994,
+          66
         ],
         [
-          95,
-          9
+          922,
+          428
         ]
       ]
     }

@@ -11,34 +11,33 @@
     "description": "Detects verified (VF / (VFIB / (VFL segments vs non-VF ECG windows.",
     "min_positive_windows": 10
   },
-  "positive_windows_found": 68,
+  "positive_windows_found": 467,
   "test_evaluation": {
     "evaluation_split": "held_out_test",
-    "total_samples": 1305,
+    "total_samples": 9410,
     "classes_evaluated": [
       "negative",
       "ventricular_fibrillation"
     ],
     "classes_present_in_split": [
-      "negative",
-      "ventricular_fibrillation"
+      "negative"
     ],
-    "accuracy": 0.9678,
-    "balanced_accuracy": 0.5634,
-    "macro_f1_present_classes": 0.6029,
-    "weighted_f1": 0.9561,
+    "accuracy": 0.9865,
+    "balanced_accuracy": 0.9865,
+    "macro_f1_present_classes": 0.9932,
+    "weighted_f1": 0.9932,
     "per_class": {
       "negative": {
-        "precision": 0.9684,
-        "recall": 0.9992,
-        "f1_score": 0.9836,
-        "support": 1258
+        "precision": 1.0,
+        "recall": 0.9865,
+        "f1_score": 0.9932,
+        "support": 9410
       },
       "ventricular_fibrillation": {
-        "precision": 0.8571,
-        "recall": 0.1277,
-        "f1_score": 0.2222,
-        "support": 47
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1_score": 0.0,
+        "support": 0
       }
     },
     "confusion_matrix": {
@@ -48,12 +47,12 @@
       ],
       "matrix": [
         [
-          1257,
-          1
+          9283,
+          127
         ],
         [
-          41,
-          6
+          0,
+          0
         ]
       ]
     }

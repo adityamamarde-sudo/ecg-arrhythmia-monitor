@@ -8,12 +8,16 @@ import pytest
 
 from backend.app import app
 from backend.ble_manager import BLEManager
+from backend.clinical_guidance import build_educational_guidance
 from backend.ecg_stream import ECGStreamBuffer, decode_ble_packet, encode_ble_packet
 from backend.model_inference import ModelInferenceEngine
 from backend.pacemaker_simulator import PacemakerSimulator
 from backend.serial_manager import parse_serial_ecg_line
 from ml.config import DATA_DIR, DEFAULT_PREPROCESSING, UNCERTAIN_LABEL
 from ml.datasets import resolve_subject_id
+from ml.explainability import explain_stage1_prediction
+from ml.features import FEATURE_NAMES, extract_window_features
+from ml.measurements import extract_ecg_measurements
 from ml.preprocessing import SQIResult, ad8232_adc_to_mv, compute_sqi, preprocess_window, resample_signal
 from ml.splits import assert_no_patient_leakage, create_patient_wise_splits
 from ml.wfdb_loader import LoadedWFDBRecord, label_window_from_record
@@ -163,6 +167,24 @@ def test_fastapi_endpoints():
             assert r_bs_stop.status_code == 200
             assert r_bs_stop.json()["connection_state"] == "disconnected"
 
+            r_val = await client.get("/api/model/validation")
+            assert r_val.status_code == 200
+            val_json = r_val.json()
+            assert val_json["test_evaluation"]["total_samples"] > 0
+            assert len(val_json["examples"]) > 0
+
+            r_ds = await client.post(
+                "/api/datasets/analyze",
+                json={"dataset_id": "mitdb", "record_name": "100", "duration_sec": 15.0},
+            )
+            assert r_ds.status_code == 200
+            ds_json = r_ds.json()
+            assert "measurements" in ds_json
+            rep = ds_json["summary"]["representative_window"]
+            assert rep is not None
+            assert "guidance" in rep
+            assert "explanation" in rep
+
     asyncio.run(_run())
 
 
@@ -181,3 +203,38 @@ def test_serial_ecg_line_parser_and_stream():
     assert win is not None
     assert not win["lead_off"]
     assert not win["is_corrupted_window"]
+
+
+def test_pqrst_measurements_never_invent_on_poor_sqi():
+    clean = _synthetic_clean_ecg(fs=250.0, seconds=5.0, hr_bpm=72.0)
+    filt, _, sqi_ok = preprocess_window(clean, orig_fs=250.0)
+    meas_ok = extract_ecg_measurements(filt, fs=250.0, sqi=sqi_ok, units="mV")
+    assert meas_ok["by_key"]["hr_avg"]["status"] in ("reliable", "uncertain")
+    assert meas_ok["by_key"]["qrs_duration"]["value"] is not None
+
+    # Lead-off / flatline must NEVER invent P/Q/R/S/T or HR
+    flat = np.zeros(1250, dtype=np.float64)
+    _, _, sqi_bad = preprocess_window(flat, orig_fs=250.0, lead_off=True)
+    meas_bad = extract_ecg_measurements(flat, fs=250.0, sqi=sqi_bad, units="mV", lead_off=True)
+    assert meas_bad["by_key"]["hr_avg"]["status"] == "unavailable"
+    assert meas_bad["by_key"]["hr_avg"]["display_value"] == "Not reliably measurable"
+    assert meas_bad["by_key"]["p_amp"]["status"] == "unavailable"
+    assert meas_bad["by_key"]["qt_interval"]["status"] == "unavailable"
+
+
+def test_explainability_and_clinical_guidance():
+    clean = _synthetic_clean_ecg(fs=250.0, seconds=5.0, hr_bpm=72.0)
+    filt, norm, sqi_ok = preprocess_window(clean, orig_fs=250.0)
+    engine = ModelInferenceEngine()
+    pred = engine.predict_window(norm, sqi=sqi_ok, filtered_window=filt, units="mV")
+    assert "measurements" in pred
+    assert "guidance" in pred
+    if engine.is_loaded:
+        assert pred["explanation"] is not None
+        assert len(pred["explanation"]["top_supporting_features"]) >= 1
+        used = {f["feature"] for f in pred["explanation"]["top_supporting_features"]}
+        assert used.issubset(set(FEATURE_NAMES))
+
+    vf_guide = build_educational_guidance("other_abnormal", stage2_findings=[{"target": "ventricular_fibrillation", "probability": 0.8}])
+    assert vf_guide["urgency"]["level"] == "emergency_warning"
+    assert "defibrillation" in vf_guide["treatment_approaches"].lower()

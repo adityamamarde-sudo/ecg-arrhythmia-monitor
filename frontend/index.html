@@ -26,6 +26,7 @@
           <li><button type="button" class="nav-btn" data-view="realtime" role="tab" aria-selected="false">Real-Time Monitoring</button></li>
           <li><button type="button" class="nav-btn" data-view="records" role="tab" aria-selected="false">Patient Records</button></li>
           <li><button type="button" class="nav-btn" data-view="performance" role="tab" aria-selected="false">Model Performance</button></li>
+          <li><button type="button" class="nav-btn" data-view="validation" role="tab" aria-selected="false">Model Validation</button></li>
           <li><button type="button" class="nav-btn" data-view="pacemaker" role="tab" aria-selected="false">Pacemaker Simulation</button></li>
           <li><button type="button" class="nav-btn" data-view="settings" role="tab" aria-selected="false">Settings / Device Connection</button></li>
         </ul>
@@ -203,35 +204,62 @@
             </div>
           </article>
 
-          <div class="split-grid">
+          <div class="analysis-layout">
             <article class="card">
-              <h2>Recording Metadata &amp; Beat Summary</h2>
-              <dl class="meta-list" id="ds-meta-list">
+              <div class="card-head">
+                <h2>ECG Waveform, PQRST &amp; R-Peak Markers</h2>
+                <span id="ds-plot-legend" class="muted">Teal: filtered &middot; Amber: R-peaks &middot; Blue ticks: WFDB expert &middot; Red shade: premature/outlier beat</span>
+              </div>
+              <canvas id="ds-raw-canvas" class="ecg-canvas" width="900" height="175" aria-label="Raw ECG signal waveform"></canvas>
+              <canvas id="ds-filt-canvas" class="ecg-canvas" width="900" height="235" aria-label="Filtered ECG waveform with PQRST and R-peak markers"></canvas>
+              <p class="canvas-caption" id="ds-meta-line">Select a record or upload a file to view metadata, filter settings, and measurements.</p>
+              <dl class="meta-list mt-sm" id="ds-meta-list">
                 <dt>Source</dt><dd id="ds-meta-source">--</dd>
                 <dt>Selected Lead / Channel</dt><dd id="ds-meta-channel">--</dd>
-                <dt>Sampling Rate (Orig &rarr; Model)</dt><dd id="ds-meta-fs">--</dd>
-                <dt>Duration</dt><dd id="ds-meta-dur">--</dd>
+                <dt>Sampling Rate &amp; Filters</dt><dd id="ds-meta-fs">--</dd>
+                <dt>Duration / Units</dt><dd id="ds-meta-dur">--</dd>
                 <dt>Detected R-Peaks / HR</dt><dd id="ds-meta-hr">--</dd>
-                <dt>Verified Record Label</dt><dd id="ds-meta-label">--</dd>
+                <dt>Expert Dataset Label</dt><dd id="ds-meta-label">--</dd>
               </dl>
             </article>
 
             <article class="card">
-              <h2>Stage 1 / Stage 2 Screening Results</h2>
-              <div id="ds-results-summary" class="results-box">
-                <p class="muted">Select a PhysioNet record or upload a file and click <strong>Run Analysis</strong>.</p>
+              <h2>Measured ECG Features</h2>
+              <p class="muted">Never invented — unavailable waves or intervals display "Not reliably measurable".</p>
+              <div tabindex="0" role="region" aria-label="Dataset measured ECG features" class="table-wrapper">
+                <table>
+                  <thead>
+                    <tr><th scope="col">Feature</th><th scope="col">Value</th><th scope="col">Status</th></tr>
+                  </thead>
+                  <tbody id="ds-meas-body">
+                    <tr><td colspan="3" class="muted">Run analysis to extract PQRST &amp; RR measurements.</td></tr>
+                  </tbody>
+                </table>
               </div>
             </article>
           </div>
 
-          <article class="card">
-            <div class="card-head">
-              <h2>Raw vs. Filtered Waveform &amp; R-Peak Markers</h2>
-              <span id="ds-plot-legend" class="muted">Teal: 250 Hz bandpass+notch filtered &middot; Amber dots: Detected R-peaks &middot; Dashed ticks: WFDB annotations</span>
-            </div>
-            <canvas id="ds-raw-canvas" class="ecg-canvas" width="1100" height="200" aria-label="Raw ECG signal waveform"></canvas>
-            <canvas id="ds-filt-canvas" class="ecg-canvas" width="1100" height="240" aria-label="Filtered ECG waveform with R-peak markers"></canvas>
-          </article>
+          <div class="explain-grid">
+            <article class="card">
+              <h2>Classification Card</h2>
+              <div id="ds-results-summary" class="results-box">
+                <p class="muted">Select a PhysioNet record or upload a file and click <strong>Run Analysis</strong>.</p>
+              </div>
+            </article>
+
+            <article class="card">
+              <h2>Why This Result?</h2>
+              <h3>1. Measured ECG Evidence</h3>
+              <div id="ds-why-measured" class="results-box muted">Awaiting analysis.</div>
+              <h3 class="mt-sm">2. Model Attribution (44 Model Inputs)</h3>
+              <div id="ds-why-attribution" class="results-box muted">Awaiting analysis.</div>
+            </article>
+
+            <article class="card">
+              <h2>Recommended Next Steps (Educational)</h2>
+              <div id="ds-guidance-box" class="results-box muted">Condition-specific educational context and urgency rules appear after analysis.</div>
+            </article>
+          </div>
 
           <article class="card">
             <h2>Window-by-Window Predictions</h2>
@@ -307,34 +335,71 @@
             </article>
           </div>
 
-          <article class="card">
-            <div class="card-head">
-              <div>
-                <h2>3. Live Single-Lead ECG Monitor</h2>
-                <p class="muted">
-                  State: <strong id="rt-rec-status">Idle</strong> &middot;
-                  Elapsed: <strong id="rt-elapsed">0.0 s</strong> &middot;
-                  HR: <strong id="rt-hr">-- bpm</strong> &middot;
-                  SQI: <strong id="rt-sqi">--</strong> &middot;
-                  Lead: <strong id="rt-lead-status">--</strong>
-                </p>
+          <div class="analysis-layout">
+            <article class="card">
+              <div class="card-head">
+                <div>
+                  <h2>3. Live Single-Lead ECG Monitor</h2>
+                  <p class="muted">
+                    State: <strong id="rt-rec-status">Idle</strong> &middot;
+                    Elapsed: <strong id="rt-elapsed">0.0 s</strong> &middot;
+                    HR: <strong id="rt-hr">-- bpm</strong> &middot;
+                    SQI: <strong id="rt-sqi">--</strong> &middot;
+                    Lead: <strong id="rt-lead-status">--</strong>
+                  </p>
+                </div>
+                <div class="action-row">
+                  <label class="checkbox-inline" for="rt-invert">
+                    <input id="rt-invert" type="checkbox">
+                    <span>Invert Lead</span>
+                  </label>
+                  <button id="rt-start-rec-btn" type="button" class="btn btn-primary">Start Recording</button>
+                  <button id="rt-pause-rec-btn" type="button" class="btn btn-secondary">Pause</button>
+                  <button id="rt-stop-rec-btn" type="button" class="btn btn-danger">Stop &amp; Save Session</button>
+                  <button id="rt-save-ad8232-btn" type="button" class="btn btn-secondary">Save AD8232 Validation File</button>
+                </div>
               </div>
-              <div class="action-row">
-                <label class="checkbox-inline" for="rt-invert">
-                  <input id="rt-invert" type="checkbox">
-                  <span>Invert Lead</span>
-                </label>
-                <button id="rt-start-rec-btn" type="button" class="btn btn-primary">Start Recording</button>
-                <button id="rt-pause-rec-btn" type="button" class="btn btn-secondary">Pause</button>
-                <button id="rt-stop-rec-btn" type="button" class="btn btn-danger">Stop &amp; Save Session</button>
-                <button id="rt-save-ad8232-btn" type="button" class="btn btn-secondary">Save AD8232 Validation File</button>
+              <canvas id="rt-ecg-canvas" class="ecg-canvas" width="900" height="290" aria-label="Scrolling live ECG waveform monitor"></canvas>
+              <p class="canvas-caption">Teal: 250 Hz bandpass+notch filtered &middot; Amber dots: R-peaks &middot; Red highlight: premature/outlier beat</p>
+            </article>
+
+            <article class="card">
+              <h2>Measured ECG Features (Live Window)</h2>
+              <p class="muted">Updated every 2.5 s from the latest 5.0 s filtered window.</p>
+              <div tabindex="0" role="region" aria-label="Real-time measured ECG features" class="table-wrapper">
+                <table>
+                  <thead>
+                    <tr><th scope="col">Feature</th><th scope="col">Value</th><th scope="col">Status</th></tr>
+                  </thead>
+                  <tbody id="rt-meas-body">
+                    <tr><td colspan="3" class="muted">Waiting for 5-second window...</td></tr>
+                  </tbody>
+                </table>
               </div>
-            </div>
-            <canvas id="rt-ecg-canvas" class="ecg-canvas" width="1100" height="290" aria-label="Scrolling live ECG waveform monitor"></canvas>
-            <div id="rt-pred-bar" class="results-box mt-sm">
-              <p class="muted">Waiting for 5-second window to complete inference...</p>
-            </div>
-          </article>
+            </article>
+          </div>
+
+          <div class="explain-grid">
+            <article class="card">
+              <h2>Classification Card</h2>
+              <div id="rt-pred-bar" class="results-box">
+                <p class="muted">Waiting for 5-second window to complete inference...</p>
+              </div>
+            </article>
+
+            <article class="card">
+              <h2>Why This Result?</h2>
+              <h3>1. Measured ECG Evidence</h3>
+              <div id="rt-why-measured" class="results-box muted">Waiting for live window...</div>
+              <h3 class="mt-sm">2. Model Attribution (44 Model Inputs)</h3>
+              <div id="rt-why-attribution" class="results-box muted">Waiting for live window...</div>
+            </article>
+
+            <article class="card">
+              <h2>Recommended Next Steps (Educational)</h2>
+              <div id="rt-guidance-box" class="results-box muted">Condition-specific educational context and urgency guidance appear after the first 5-second window.</div>
+            </article>
+          </div>
 
           <article class="card">
             <div class="card-head">
@@ -475,7 +540,55 @@
           </div>
         </section>
 
-        <!-- 6. PACEMAKER SIMULATION VIEW -->
+        <!-- 6. MODEL VALIDATION VIEW -->
+        <section id="view-validation" class="view-panel" aria-label="Model Validation" hidden>
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>Independent Held-Out Test Validation &amp; Proof</h2>
+                <p id="mv-safeguards" class="muted">Loading untouched held-out test validation report...</p>
+              </div>
+              <button id="mv-refresh-btn" type="button" class="btn btn-secondary">Regenerate Validation Proof</button>
+            </div>
+            <div id="mv-metrics-container"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <h2>Proof of Classification — Held-Out Test Examples</h2>
+              <div class="action-row">
+                <label for="mv-filter" class="visually-hidden">Filter examples</label>
+                <select id="mv-filter" aria-label="Filter proof examples">
+                  <option value="all">All Categories</option>
+                  <option value="correct_normal">Correct Normal</option>
+                  <option value="correct_abnormal">Correct Abnormal</option>
+                  <option value="incorrect">Incorrect Predictions</option>
+                  <option value="uncertain">Uncertain / Low Confidence</option>
+                </select>
+              </div>
+            </div>
+            <p class="muted">Click <strong>Inspect Proof</strong> on any example to view the untouched test waveform, PQRST measurements, ground truth vs. prediction, and real model explanation.</p>
+            <div tabindex="0" role="region" aria-labelledby="mv-ex-cap" class="table-wrapper">
+              <table>
+                <caption id="mv-ex-cap">Representative examples from untouched held-out test recordings</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Category</th>
+                    <th scope="col">Dataset / Record</th>
+                    <th scope="col">Ground Truth</th>
+                    <th scope="col">Model Prediction</th>
+                    <th scope="col">Confidence / SQI</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="mv-examples-body"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 7. PACEMAKER SIMULATION VIEW -->
         <section id="view-pacemaker" class="view-panel" aria-label="Pacemaker Simulation" hidden>
           <div class="pacemaker-banner" role="alert">
             <span aria-hidden="true">&#9888;</span>
@@ -595,8 +708,34 @@
     </div>
     <div id="rec-dialog-meta" class="meta-summary"></div>
     <canvas id="rec-dialog-canvas" class="ecg-canvas" width="900" height="220" aria-label="Saved recording ECG waveform"></canvas>
+    <div id="rec-dialog-details" class="explain-grid mt-sm"></div>
     <div class="action-row mt-sm">
       <button type="button" id="rec-dialog-export" class="btn btn-secondary">Export JSON</button>
+    </div>
+  </dialog>
+
+  <!-- MODAL: VALIDATION PROOF INSPECTOR -->
+  <dialog id="proof-dialog" class="dialog-wide" aria-labelledby="proof-dialog-title">
+    <div class="card-head">
+      <h2 id="proof-dialog-title">Held-Out Test Example Proof</h2>
+      <button type="button" id="proof-dialog-close" class="btn btn-secondary">Close</button>
+    </div>
+    <p id="proof-dialog-meta" class="muted"></p>
+    <canvas id="proof-dialog-canvas" class="ecg-canvas" width="900" height="220" aria-label="Validation example ECG waveform"></canvas>
+    <div class="split-grid mt-sm">
+      <div class="results-box">
+        <h3>Measured ECG Features</h3>
+        <div class="table-wrapper" style="max-block-size:240px;">
+          <table>
+            <thead><tr><th scope="col">Feature</th><th scope="col">Value</th><th scope="col">Status</th></tr></thead>
+            <tbody id="proof-meas-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="results-box">
+        <h3>Model Explanation &amp; Educational Context</h3>
+        <div id="proof-expl-box"></div>
+      </div>
     </div>
   </dialog>
 
