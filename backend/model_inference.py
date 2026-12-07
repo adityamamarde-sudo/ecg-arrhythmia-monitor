@@ -76,9 +76,11 @@ class ModelInferenceEngine:
 
     @staticmethod
     def _set_single_thread_inference(estimator: Any) -> None:
-        """Ensure tree ensembles use n_jobs=1 for <5 ms single-window live inference."""
+        """Ensure tree ensembles use n_jobs=1 and patch SimpleImputer compatibility if needed."""
         if estimator is None:
             return
+        if not hasattr(estimator, "_fill_dtype") and hasattr(estimator, "statistics_"):
+            estimator._fill_dtype = estimator.statistics_.dtype
         if hasattr(estimator, "n_jobs"):
             estimator.n_jobs = 1
         if hasattr(estimator, "named_steps"):
