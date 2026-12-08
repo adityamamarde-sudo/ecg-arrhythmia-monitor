@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ECG Screening Research Console | ESP32 + AD8232</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261207">
+  <link rel="stylesheet" href="/static/styles.css?v=20261208">
 </head>
 <body>
   <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
@@ -47,6 +47,8 @@
         <div class="topbar-status">
           <span id="global-model-badge" class="badge badge-warn">Model: Checking...</span>
           <span id="global-ble-badge" class="badge badge-neutral">BLE: Disconnected</span>
+          <span id="global-emg-badge" class="badge badge-neutral">Emergency Alert: Armed</span>
+          <button id="global-sos-btn" type="button" class="btn btn-sos" title="Activate Heart Attack / Cardiac Emergency Call &amp; Alert">SOS Emergency</button>
         </div>
       </header>
 
@@ -357,6 +359,8 @@
                   <button id="rt-pause-rec-btn" type="button" class="btn btn-secondary">Pause</button>
                   <button id="rt-stop-rec-btn" type="button" class="btn btn-danger">Stop &amp; Save Session</button>
                   <button id="rt-save-ad8232-btn" type="button" class="btn btn-secondary">Save AD8232 Validation File</button>
+                  <button id="rt-sos-btn" type="button" class="btn btn-sos">SOS Alert / Call</button>
+                  <button id="rt-test-emg-btn" type="button" class="btn btn-secondary">Test Alert</button>
                 </div>
               </div>
               <canvas id="rt-ecg-canvas" class="ecg-canvas" width="900" height="290" aria-label="Scrolling live ECG waveform monitor"></canvas>
@@ -428,10 +432,13 @@
 
         <!-- 4. PATIENT RECORDS VIEW -->
         <section id="view-records" class="view-panel" aria-label="Patient Records" hidden>
-          <article class="card">
+          <article class="card no-print">
             <div class="card-head">
-              <h2>Registered Research Profiles &amp; Saved Sessions</h2>
-              <button id="pr-new-patient-btn" type="button" class="btn btn-primary">Register Patient</button>
+              <h2>Registered Research Profiles &amp; Clinical Reports</h2>
+              <div class="action-row">
+                <button id="pr-new-patient-btn" type="button" class="btn btn-primary">Register / Edit Patient</button>
+                <button id="pr-emg-setup-btn" type="button" class="btn btn-secondary">Emergency Alert Setup</button>
+              </div>
             </div>
             <search class="inline-form mb-sm">
               <label for="pr-search">Filter by Patient ID or Alias:</label>
@@ -440,14 +447,16 @@
             </search>
             <div tabindex="0" role="region" aria-labelledby="pr-patients-cap" class="table-wrapper">
               <table>
-                <caption id="pr-patients-cap">Minimal patient registry (avoiding unnecessary personal information)</caption>
+                <caption id="pr-patients-cap">Patient registry (click "Load Trends &amp; Report" on any patient)</caption>
                 <thead>
                   <tr>
                     <th scope="col">Patient ID</th>
                     <th scope="col">Alias</th>
-                    <th scope="col">Age Group</th>
+                    <th scope="col">Age / Sex</th>
+                    <th scope="col">Emergency Contact</th>
                     <th scope="col">Consent</th>
                     <th scope="col">Notes</th>
+                    <th scope="col">Report Actions</th>
                   </tr>
                 </thead>
                 <tbody id="pr-patients-body"></tbody>
@@ -455,8 +464,57 @@
             </div>
           </article>
 
-          <article class="card">
-            <h2>Saved Recording Sessions</h2>
+          <!-- PATIENT HEART MONITORING TRENDS -->
+          <article class="card no-print" id="pr-trends-card">
+            <div class="card-head">
+              <div>
+                <h2>Patient Heart Monitoring Trends</h2>
+                <p id="pr-trends-subtitle" class="muted">Select a patient to view longitudinal heart rate, HRV, intervals, and rhythm trends.</p>
+              </div>
+              <div class="action-row">
+                <label for="pr-patient-select" class="visually-hidden">Selected Patient</label>
+                <select id="pr-patient-select" aria-label="Select patient for trends and report"></select>
+                <button id="pr-generate-report-btn" type="button" class="btn btn-primary">Generate Medical Report</button>
+              </div>
+            </div>
+
+            <div id="pr-trend-kpis" class="kpi-grid"></div>
+
+            <div class="split-grid">
+              <div class="results-box">
+                <h3>Heart Rate &amp; HRV Trend (BPM / ms)</h3>
+                <canvas id="pr-hr-trend-canvas" class="ecg-canvas" width="680" height="230" aria-label="Patient heart rate and HRV monitoring trend chart"></canvas>
+                <p id="pr-hr-trend-cap" class="canvas-caption">Cyan: Avg HR (BPM) &middot; Shaded band: Min–Max HR &middot; Amber: SDNN (ms) &middot; Green band: 60–100 BPM reference</p>
+              </div>
+              <div class="results-box">
+                <h3>Intervals (QTc / QRS / PR) &amp; Signal Quality Trend</h3>
+                <canvas id="pr-intervals-trend-canvas" class="ecg-canvas" width="680" height="230" aria-label="Patient ECG intervals and SQI trend chart"></canvas>
+                <p class="canvas-caption">Blue: QTc (ms) &middot; Teal: QRS (ms) &middot; Purple: PR (ms) &middot; Bars: SQI (%)</p>
+              </div>
+            </div>
+
+            <div class="split-grid mt-sm">
+              <div class="results-box">
+                <h3>Longitudinal Rhythm Classification Burden</h3>
+                <div id="pr-rhythm-burden-box" class="muted">Select a patient with saved sessions.</div>
+              </div>
+              <div class="results-box">
+                <h3>Clinical Monitoring Trend Insights</h3>
+                <ul id="pr-trend-insights" class="compact-list">
+                  <li class="muted">Awaiting patient selection.</li>
+                </ul>
+              </div>
+            </div>
+          </article>
+
+          <article class="card no-print">
+            <div class="card-head">
+              <h2>Saved Recording Sessions</h2>
+              <label class="checkbox-inline" for="pr-filter-by-patient">
+                <input id="pr-filter-by-patient" type="checkbox">
+                <span>Filter sessions to selected patient only</span>
+              </label>
+            </div>
             <div tabindex="0" role="region" aria-labelledby="pr-sessions-cap" class="table-wrapper">
               <table>
                 <caption id="pr-sessions-cap">Saved real-time ECG monitoring sessions</caption>
@@ -464,6 +522,7 @@
                   <tr>
                     <th scope="col">Session ID</th>
                     <th scope="col">Patient</th>
+                    <th scope="col">Recorded At</th>
                     <th scope="col">Duration</th>
                     <th scope="col">Device / Mode</th>
                     <th scope="col">Dominant Pattern</th>
@@ -471,6 +530,52 @@
                   </tr>
                 </thead>
                 <tbody id="pr-sessions-body"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <!-- MEDICAL-GRADE PATIENT & WAVEFORM CLASSIFICATION REPORT -->
+          <article class="card" id="pr-report-container">
+            <div class="card-head no-print">
+              <div>
+                <h2>Medical-Grade Patient &amp; Waveform Classification Report</h2>
+                <p id="pr-report-status" class="muted">Select a patient or click "Waveform Report" on any saved session to generate a clinical-format report.</p>
+              </div>
+              <div class="action-row">
+                <button id="pr-print-report-btn" type="button" class="btn btn-primary" disabled>Print / Save PDF</button>
+                <button id="pr-download-html-btn" type="button" class="btn btn-secondary" disabled>Download HTML Report</button>
+                <button id="pr-download-json-btn" type="button" class="btn btn-secondary" disabled>Export Report JSON</button>
+              </div>
+            </div>
+
+            <div id="medical-report-sheet" class="medical-sheet" hidden>
+              <!-- Populated dynamically in crisp clinical document layout -->
+            </div>
+          </article>
+
+          <!-- EMERGENCY ESCALATION LOG FOR PATIENT -->
+          <article class="card no-print">
+            <div class="card-head">
+              <h2>Emergency Cardiac Alert &amp; Call Log</h2>
+              <button id="pr-refresh-emg-btn" type="button" class="btn btn-secondary">Refresh Log</button>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="pr-emg-cap" class="table-wrapper">
+              <table>
+                <caption id="pr-emg-cap">Automated critical rhythm and manual SOS dispatch history</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Timestamp</th>
+                    <th scope="col">Patient</th>
+                    <th scope="col">Trigger</th>
+                    <th scope="col">Reason / Findings</th>
+                    <th scope="col">HR</th>
+                    <th scope="col">Channels &amp; Status</th>
+                    <th scope="col">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="pr-emergency-log-body">
+                  <tr><td colspan="7" class="muted">No emergency alerts logged.</td></tr>
+                </tbody>
               </table>
             </div>
           </article>
@@ -655,6 +760,94 @@
               </p>
             </article>
           </div>
+
+          <article class="card" id="emergency-settings-card">
+            <div class="card-head">
+              <div>
+                <h2>Emergency Cardiac Alert &amp; Call Dispatch Configuration</h2>
+                <p class="muted">Triggers immediate local alarm, phone dialer (<code>tel:</code>/<code>sms:</code>), Webhook POST, and optional Twilio Voice Call / SMS on critical cardiac rhythms (VF, VT, extreme HR) or manual Heart Attack SOS.</p>
+              </div>
+              <button id="emg-test-dispatch-btn" type="button" class="btn btn-danger">Test Emergency Alert</button>
+            </div>
+            <form id="emergency-config-form">
+              <div class="form-grid">
+                <div class="field">
+                  <label for="emg-cfg-ems">Emergency Services Number</label>
+                  <input id="emg-cfg-ems" type="text" placeholder="112 or 911 or 108">
+                </div>
+                <div class="field">
+                  <label for="emg-cfg-cname">Primary Contact Name</label>
+                  <input id="emg-cfg-cname" type="text" placeholder="Dr. Sharma / Caregiver">
+                </div>
+                <div class="field">
+                  <label for="emg-cfg-cphone">Primary Contact Phone (E.164)</label>
+                  <input id="emg-cfg-cphone" type="text" placeholder="+919876543210">
+                </div>
+                <div class="field">
+                  <label for="emg-cfg-sphone">Secondary Contact Phone</label>
+                  <input id="emg-cfg-sphone" type="text" placeholder="+91...">
+                </div>
+                <div class="field">
+                  <label for="emg-cfg-countdown">Auto-Call Countdown (sec, 0 = instant)</label>
+                  <input id="emg-cfg-countdown" type="number" min="0" max="60" value="10">
+                </div>
+                <div class="field">
+                  <label for="emg-cfg-cooldown">Alert Cooldown (sec)</label>
+                  <input id="emg-cfg-cooldown" type="number" min="10" max="600" value="60">
+                </div>
+              </div>
+              <div class="field mb-sm">
+                <label for="emg-cfg-webhook">Alert Webhook URL (optional: ntfy.sh, Slack, Twilio Function, Hospital Paging API)</label>
+                <input id="emg-cfg-webhook" type="text" placeholder="https://ntfy.sh/your-cardioscreen-topic">
+              </div>
+              <details class="mb-sm">
+                <summary class="muted" style="cursor:pointer;">Optional Twilio Automated Voice Call &amp; SMS Credentials</summary>
+                <div class="form-grid mt-sm">
+                  <div class="field">
+                    <label for="emg-cfg-tw-sid">Twilio Account SID</label>
+                    <input id="emg-cfg-tw-sid" type="text" placeholder="ACxxxxxxxx">
+                  </div>
+                  <div class="field">
+                    <label for="emg-cfg-tw-tok">Twilio Auth Token</label>
+                    <input id="emg-cfg-tw-tok" type="password" placeholder="Leave blank to keep/unset">
+                  </div>
+                  <div class="field">
+                    <label for="emg-cfg-tw-from">Twilio From Phone</label>
+                    <input id="emg-cfg-tw-from" type="text" placeholder="+15551234567">
+                  </div>
+                </div>
+                <div class="action-row">
+                  <label class="checkbox-inline" for="emg-cfg-tw-call">
+                    <input id="emg-cfg-tw-call" type="checkbox" checked>
+                    <span>Place Automated Voice Call via Twilio</span>
+                  </label>
+                  <label class="checkbox-inline" for="emg-cfg-tw-sms">
+                    <input id="emg-cfg-tw-sms" type="checkbox" checked>
+                    <span>Send SMS Alert via Twilio</span>
+                  </label>
+                </div>
+              </details>
+              <div class="action-row mb-sm">
+                <label class="checkbox-inline" for="emg-cfg-enabled">
+                  <input id="emg-cfg-enabled" type="checkbox" checked>
+                  <span>Emergency System Armed</span>
+                </label>
+                <label class="checkbox-inline" for="emg-cfg-auto">
+                  <input id="emg-cfg-auto" type="checkbox" checked>
+                  <span>Auto-Trigger on Critical Rhythm (VF / VT / Extreme HR)</span>
+                </label>
+                <label class="checkbox-inline" for="emg-cfg-siren">
+                  <input id="emg-cfg-siren" type="checkbox" checked>
+                  <span>Audible Medical Siren</span>
+                </label>
+                <label class="checkbox-inline" for="emg-cfg-notif">
+                  <input id="emg-cfg-notif" type="checkbox" checked>
+                  <span>Desktop Notification</span>
+                </label>
+              </div>
+              <button type="submit" class="btn btn-primary">Save Emergency Configuration</button>
+            </form>
+          </article>
         </section>
       </main>
 
@@ -689,6 +882,27 @@
           <option value="40-59">40-59</option>
           <option value="60+">60+</option>
         </select>
+      </div>
+      <div class="field">
+        <label for="dlg-sex">Sex</label>
+        <select id="dlg-sex">
+          <option value="unspecified">Unspecified</option>
+          <option value="F">Female (F)</option>
+          <option value="M">Male (M)</option>
+          <option value="Other">Other</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="dlg-emg-name">Emergency Contact Name</label>
+        <input id="dlg-emg-name" type="text" placeholder="e.g. Dr. Patel / Family Member">
+      </div>
+      <div class="field">
+        <label for="dlg-emg-phone">Emergency Contact Phone</label>
+        <input id="dlg-emg-phone" type="text" placeholder="e.g. +919876543210">
+      </div>
+      <div class="field">
+        <label for="dlg-clinician">Attending Clinician (Optional)</label>
+        <input id="dlg-clinician" type="text" placeholder="e.g. Dr. A. Kumar, MD">
       </div>
       <div class="field">
         <label for="dlg-notes">Session Notes (non-PII)</label>
@@ -739,6 +953,50 @@
     </div>
   </dialog>
 
-  <script src="/static/app.js?v=20261207"></script>
+  <!-- MODAL: EMERGENCY CARDIAC ALERT / HEART ATTACK SOS -->
+  <dialog id="emergency-dialog" class="dialog-emergency" role="alertdialog" aria-labelledby="emg-dialog-title">
+    <div class="emg-header">
+      <div>
+        <span class="badge badge-danger" id="emg-type-badge">CRITICAL CARDIAC ALERT</span>
+        <h2 id="emg-dialog-title">Emergency Cardiac Alert &amp; Call Dispatch</h2>
+      </div>
+      <button type="button" id="emg-mute-btn" class="btn btn-secondary">Mute Siren</button>
+    </div>
+
+    <div id="emg-alert-summary" class="emg-summary-box"></div>
+    <div id="emg-countdown-box" class="emg-countdown-box" hidden></div>
+
+    <div class="emg-symptoms">
+      <p><strong>Select symptoms if present (for SOS / Heart Attack dispatch):</strong></p>
+      <div class="action-row">
+        <label class="checkbox-inline"><input type="checkbox" class="emg-sym-cb" value="Chest pain / pressure"><span>Chest pain / pressure</span></label>
+        <label class="checkbox-inline"><input type="checkbox" class="emg-sym-cb" value="Shortness of breath"><span>Shortness of breath</span></label>
+        <label class="checkbox-inline"><input type="checkbox" class="emg-sym-cb" value="Dizziness / fainting"><span>Dizziness / fainting</span></label>
+        <label class="checkbox-inline"><input type="checkbox" class="emg-sym-cb" value="Cold sweat / radiating pain"><span>Sweating / arm-jaw pain</span></label>
+      </div>
+    </div>
+
+    <div class="emg-call-actions">
+      <a id="emg-call-ems-link" class="btn btn-sos" href="tel:112">Call Emergency Services (112)</a>
+      <a id="emg-call-contact-link" class="btn btn-danger" href="#" hidden>Call Emergency Contact</a>
+      <a id="emg-sms-contact-link" class="btn btn-secondary" href="#" hidden>Send Emergency SMS</a>
+      <button type="button" id="emg-dispatch-now-btn" class="btn btn-primary">Send Alert &amp; Trigger Auto-Call Now</button>
+    </div>
+
+    <div id="emg-dispatch-status" class="results-box mt-sm">
+      <p class="muted">Ready to dispatch emergency notification.</p>
+    </div>
+
+    <p class="safety-note mt-sm">
+      <strong>Emergency Medical Notice:</strong> Single-lead ECG cannot rule out a heart attack (myocardial infarction). If experiencing chest pain, breathlessness, fainting, or collapse, call emergency services immediately.
+    </p>
+
+    <div class="action-row mt-sm" style="justify-content: space-between;">
+      <button type="button" id="emg-cancel-countdown-btn" class="btn btn-secondary" hidden>Cancel Auto-Dispatch (False Alarm)</button>
+      <button type="button" id="emg-ack-close-btn" class="btn btn-secondary">Acknowledge &amp; Close</button>
+    </div>
+  </dialog>
+
+  <script src="/static/app.js?v=20261208"></script>
 </body>
 </html>

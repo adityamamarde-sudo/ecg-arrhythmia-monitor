@@ -274,3 +274,193 @@ def test_analyze_upload_patient_record_json():
     assert rep is not None
     assert "guidance" in rep
     assert "explanation" in rep
+
+
+def test_patient_report_waveform_classification_and_trends(tmp_path):
+    from backend.beat_detection import BeatDetector
+    from backend.emergency_manager import EmergencyManager
+    from backend.patient_manager import PatientManager
+    from backend.recording_manager import RecordingManager
+    from backend.report_manager import ReportManager
+    from backend.signal_processing import SignalProcessor
+
+    pm = PatientManager(file_path=tmp_path / "patients.json")
+    rm = RecordingManager(recordings_dir=tmp_path / "recordings")
+    em = EmergencyManager(config_path=tmp_path / "emg_cfg.json", log_path=tmp_path / "emg_log.json")
+    engine = ModelInferenceEngine()
+    sp = SignalProcessor(engine.preprocessing_config)
+    bd = BeatDetector()
+    rep_mgr = ReportManager(
+        signal_processor=sp,
+        beat_detector=bd,
+        inference_engine=engine,
+        patient_manager=pm,
+        recording_manager=rm,
+        emergency_manager=em,
+        cache_dir=tmp_path / "report_cache",
+    )
+
+    pm.create_or_update_patient(
+        patient_id="PT-RPT-1",
+        display_alias="Report Subject",
+        age_group="40-59",
+        sex="F",
+        emergency_contact_name="Dr. Rao",
+        emergency_contact_phone="+919876543210",
+        clinician_name="Dr. Mehta",
+        notes="Baseline + follow-up",
+    )
+
+    sig1 = _synthetic_clean_ecg(fs=250.0, seconds=12.0, hr_bpm=68.0)
+    sig2 = _synthetic_clean_ecg(fs=250.0, seconds=12.0, hr_bpm=86.0)
+
+    s1 = rm.save_session(
+        patient_id="PT-RPT-1",
+        device_id="ESP32_TEST",
+        start_timestamp="2026-12-07T08:00:00+00:00",
+        end_timestamp="2026-12-07T08:00:12+00:00",
+        sampling_frequency=250.0,
+        lead_configuration="AD8232 Single-Lead (RA/LA/LL)",
+        samples_mv=sig1.tolist(),
+        sqi_indicators=[],
+        model_version=engine.model_version,
+        events=[],
+        warnings=[],
+        missing_data_indicators={"packets_received": 120, "packets_lost": 0, "packet_loss_percent": 0.0},
+        dominant_class="normal_rhythm",
+        mean_confidence=0.90,
+    )
+    s2 = rm.save_session(
+        patient_id="PT-RPT-1",
+        device_id="ESP32_TEST",
+        start_timestamp="2026-12-08T08:00:00+00:00",
+        end_timestamp="2026-12-08T08:00:12+00:00",
+        sampling_frequency=250.0,
+        lead_configuration="AD8232 Single-Lead (RA/LA/LL)",
+        samples_mv=sig2.tolist(),
+        sqi_indicators=[],
+        model_version=engine.model_version,
+        events=[],
+        warnings=[],
+        missing_data_indicators={"packets_received": 120, "packets_lost": 0, "packet_loss_percent": 0.0},
+        dominant_class="normal_rhythm",
+        mean_confidence=0.88,
+    )
+
+    wf_rpt = rep_mgr.generate_session_report(s1["session_id"])
+    assert wf_rpt["report_id"] == f"RPT-{s1['session_id']}"
+    assert wf_rpt["classification_summary"]["windows_analyzed"] >= 2
+    assert len(wf_rpt["waveform_strip"]["samples_filtered"]) > 100
+    assert wf_rpt["measurements"]["by_key"]["hr_avg"]["reference_range"] == "60–100 BPM"
+    assert wf_rpt["measurements"]["by_key"]["hr_avg"]["clinical_flag"] in (
+        "Within Reference", "Above Reference", "Below Reference"
+    )
+
+    pt_rpt = rep_mgr.generate_patient_report("PT-RPT-1")
+    assert pt_rpt["trends"]["session_count"] == 2
+    assert len(pt_rpt["trends"]["session_series"]) == 2
+    assert pt_rpt["trends"]["summary_kpis"]["hr_delta_bpm"] is not None
+    assert pt_rpt["trends"]["summary_kpis"]["hr_delta_bpm"] > 5.0
+    assert len(pt_rpt["trends"]["rhythm_burden"]) >= 1
+    assert pt_rpt["selected_waveform_report"]["session"]["session_id"] == s2["session_id"]
+
+
+def test_emergency_manager_detection_links_and_dispatch(tmp_path):
+    from backend.emergency_manager import EmergencyManager
+
+    em = EmergencyManager(config_path=tmp_path / "emg_cfg.json", log_path=tmp_path / "emg_log.json")
+    cfg = em.update_config({
+        "primary_contact_name": "Caregiver",
+        "primary_contact_phone": "+919900112233",
+        "emergency_services_number": "112",
+        "twilio_auth_token": "supersecret123",
+        "countdown_seconds": 5,
+        "cooldown_seconds": 60,
+    })
+    assert cfg["twilio_auth_token_configured"] is True
+    assert cfg["twilio_auth_token"] == "********"
+
+    # Normal rhythm should NOT trigger emergency
+    normal_pred = {
+        "predicted_class": "normal_rhythm",
+        "display_name": "Normal sinus rhythm",
+        "hr_bpm": 72.0,
+        "sqi": {"is_acceptable": True, "score": 0.9},
+        "stage2_findings": [],
+        "guidance": {"urgency": {"level": "routine_followup"}},
+    }
+    assert em.evaluate_prediction_for_emergency(normal_pred, patient_id="PT-1") is None
+
+    # Critical VF finding MUST trigger emergency
+    vf_pred = {
+        "predicted_class": "other_abnormal",
+        "display_name": "Abnormal rhythm",
+        "hr_bpm": 185.0,
+        "sqi": {"is_acceptable": True, "score": 0.85},
+        "stage2_findings": [{"target": "ventricular_fibrillation", "probability": 0.91}],
+        "guidance": {"urgency": {"level": "emergency_warning"}},
+    }
+    trig = em.evaluate_prediction_for_emergency(vf_pred, patient_id="PT-1")
+    assert trig is not None
+    assert trig["should_alert"] is True
+    assert "Ventricular Fibrillation" in trig["reason"]
+
+    # Immediate repeat within cooldown is suppressed
+    assert em.evaluate_prediction_for_emergency(vf_pred, patient_id="PT-1") is None
+
+    links = em.build_call_links(patient_profile={"patient_id": "PT-1", "emergency_contact_phone": "+919888777666"}, reason="VT", hr_bpm=170)
+    assert links["tel_contact_uri"] == "tel:+919888777666"
+    assert links["tel_ems_uri"] == "tel:112"
+    assert links["sms_contact_uri"].startswith("sms:+919888777666?body=")
+
+    event = asyncio.run(
+        em.trigger_emergency(
+            patient_id="PT-1",
+            trigger_type="test_alert",
+            reason="Test critical alert",
+            hr_bpm=170.0,
+            is_test=True,
+        )
+    )
+    assert event["alert_id"].startswith("emg_")
+    assert event["acknowledged"] is False
+    acked = em.acknowledge_alert(event["alert_id"])
+    assert acked is not None and acked["acknowledged"] is True
+
+
+def test_fastapi_report_and_emergency_endpoints():
+    async def _run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            r_cfg = await client.get("/api/emergency/config")
+            assert r_cfg.status_code == 200
+            assert "emergency_services_number" in r_cfg.json()
+
+            r_logs = await client.get("/api/emergency/logs")
+            assert r_logs.status_code == 200
+            assert "logs" in r_logs.json()
+
+            r_pts = await client.get("/api/patients")
+            assert r_pts.status_code == 200
+            patients = r_pts.json()["patients"]
+            if patients:
+                pid = patients[0]["patient_id"]
+                r_pr = await client.get(f"/api/patients/{pid}/report")
+                assert r_pr.status_code == 200
+                pr = r_pr.json()
+                assert "trends" in pr
+                assert "summary_kpis" in pr["trends"]
+
+            r_recs = await client.get("/api/recordings")
+            assert r_recs.status_code == 200
+            recs = r_recs.json()["recordings"]
+            if recs:
+                sid = recs[0]["session_id"]
+                r_wf = await client.get(f"/api/recordings/{sid}/report")
+                assert r_wf.status_code == 200
+                wf = r_wf.json()
+                assert wf["report_id"] == f"RPT-{sid}"
+                assert "classification_summary" in wf
+                assert "waveform_strip" in wf
+
+    asyncio.run(_run())

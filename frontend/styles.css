@@ -614,3 +614,327 @@ dialog::backdrop {
     border: 1px solid ButtonText;
   }
 }
+
+/* Emergency SOS & Alert Dialog */
+.btn-sos {
+  background: #dc2626;
+  border-color: #fca5a5;
+  color: #ffffff;
+  font-weight: 700;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.35);
+}
+
+.btn-sos:hover {
+  background: #b91c1c;
+}
+
+.dialog-emergency {
+  max-width: 680px;
+  border: 2px solid var(--danger-red);
+  background: #140b10;
+  box-shadow: 0 20px 60px rgba(220, 38, 38, 0.45);
+}
+
+.emg-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.emg-header h2 {
+  margin: 0.35rem 0 0;
+  color: #fecaca;
+}
+
+.emg-summary-box {
+  background: rgba(153, 27, 27, 0.32);
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  border-radius: 0.5rem;
+  padding: 0.75rem 0.9rem;
+  font-size: 0.92rem;
+  color: #fee2e2;
+}
+
+.emg-countdown-box {
+  margin-top: 0.65rem;
+  padding: 0.6rem 0.9rem;
+  border-radius: 0.5rem;
+  background: #7f1d1d;
+  border: 1px solid #f87171;
+  color: #ffffff;
+  font-weight: 700;
+  text-align: center;
+}
+
+.emg-symptoms {
+  margin: 0.85rem 0;
+  padding: 0.7rem 0.85rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.5rem;
+}
+
+.emg-symptoms p {
+  margin: 0 0 0.45rem;
+  font-size: 0.86rem;
+}
+
+.emg-call-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.emg-call-actions a.btn {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Longitudinal Rhythm Burden Bars */
+.burden-row {
+  margin-bottom: 0.55rem;
+}
+
+.burden-row-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.84rem;
+  margin-bottom: 0.2rem;
+}
+
+.burden-track {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.burden-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-teal);
+}
+
+/* Medical-Grade Clinical Report Sheet (Crisp White Paper Document) */
+.medical-sheet {
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.5rem;
+  padding: 1.5rem 1.75rem;
+  margin-top: 0.75rem;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.med-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  border-bottom: 2px solid #0f172a;
+  padding-bottom: 0.85rem;
+  margin-bottom: 1rem;
+}
+
+.med-brand {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #0f766e;
+  font-weight: 700;
+}
+
+.med-title {
+  margin: 0.15rem 0 0;
+  font-size: 1.28rem;
+  color: #0f172a;
+}
+
+.med-meta-right {
+  text-align: right;
+  font-size: 0.8rem;
+  color: #334155;
+}
+
+.med-urgency-pill {
+  display: inline-block;
+  margin-top: 0.35rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 4px;
+  font-weight: 700;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.med-urg-routine_followup { background: #ccfbf1; color: #115e59; border: 1px solid #14b8a6; }
+.med-urg-prompt_assessment { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; }
+.med-urg-emergency_warning { background: #fee2e2; color: #991b1b; border: 1px solid #dc2626; }
+
+.med-section {
+  margin-bottom: 1.15rem;
+  break-inside: avoid;
+}
+
+.med-section-title {
+  margin: 0 0 0.5rem;
+  padding: 0.28rem 0.55rem;
+  background: #f1f5f9;
+  border-left: 4px solid #0f766e;
+  font-size: 0.88rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #0f172a;
+}
+
+.med-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 0.85rem;
+}
+
+.med-kv-table, .med-data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+  color: #0f172a;
+}
+
+.med-kv-table th, .med-kv-table td,
+.med-data-table th, .med-data-table td {
+  border: 1px solid #cbd5e1;
+  padding: 0.38rem 0.55rem;
+  text-align: left;
+}
+
+.med-kv-table th {
+  background: #f8fafc;
+  color: #334155;
+  width: 38%;
+  font-weight: 600;
+}
+
+.med-data-table thead th {
+  background: #e2e8f0;
+  color: #0f172a;
+  font-weight: 700;
+  position: static;
+}
+
+.med-flag {
+  display: inline-block;
+  padding: 0.12rem 0.45rem;
+  border-radius: 3px;
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.med-flag-ok { background: #dcfce7; color: #166534; }
+.med-flag-warn { background: #fef3c7; color: #92400e; }
+.med-flag-bad { background: #fee2e2; color: #991b1b; }
+.med-flag-na { background: #f1f5f9; color: #475569; }
+
+.med-ecg-strip-wrap {
+  border: 1px solid #cbd5e1;
+  background: #fff5f5;
+  border-radius: 4px;
+  padding: 0.4rem;
+}
+
+.med-ecg-canvas {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.med-prob-row {
+  display: grid;
+  grid-template-columns: 210px 1fr 56px;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.3rem;
+  font-size: 0.8rem;
+}
+
+.med-prob-track {
+  height: 9px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.med-prob-fill {
+  height: 100%;
+  background: #0d9488;
+}
+
+.med-signoff-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1rem;
+  margin-top: 0.75rem;
+}
+
+.med-signoff-box {
+  border-top: 1px solid #475569;
+  padding-top: 0.35rem;
+  font-size: 0.78rem;
+  color: #334155;
+  margin-top: 1.5rem;
+}
+
+.med-disclaimer {
+  margin-top: 0.85rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid #f59e0b;
+  background: #fffbeb;
+  color: #78350f;
+  font-size: 0.78rem;
+  border-radius: 4px;
+}
+
+/* Print / Save as PDF styling for Medical-Grade Reports */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  .sidebar, .topbar, .safety-banner, .app-footer, .no-print, dialog {
+    display: none !important;
+  }
+  .app-shell {
+    display: block !important;
+  }
+  main {
+    padding: 0 !important;
+  }
+  .view-panel {
+    display: none !important;
+  }
+  #view-records {
+    display: block !important;
+  }
+  #pr-report-container {
+    border: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+  .medical-sheet {
+    border: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .med-section {
+    break-inside: avoid;
+  }
+}

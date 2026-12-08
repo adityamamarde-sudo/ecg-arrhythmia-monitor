@@ -15,7 +15,27 @@ const state = {
   webSerialActive: false,
   webBleDevice: null,
   webBleChar: null,
+  selectedPatientId: null,
+  currentPatientReport: null,
+  currentSessionReport: null,
+  emergencyConfig: null,
+  emergencyAudioCtx: null,
+  emergencySirenTimer: null,
+  emergencySirenMuted: false,
+  emergencyCountdownTimer: null,
+  activeEmergencyContext: null,
+  activeEmergencyAlertId: null,
+  patientsCache: [],
 };
+
+function escHtml(v) {
+  return String(v ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 const VIEW_META = {
   overview: {
@@ -968,6 +988,11 @@ function connectWebSocket() {
       });
     } else if (payload.type === "telemetry") {
       updateRealtimeUI(payload);
+      if (payload.emergency_trigger && payload.emergency_trigger.should_alert) {
+        handleIncomingEmergencyTrigger(payload.emergency_trigger);
+      }
+    } else if (payload.type === "emergency_alert" && payload.event) {
+      showDispatchedEmergencyEvent(payload.event);
     }
   };
   ws.onclose = () => {
@@ -976,39 +1001,944 @@ function connectWebSocket() {
   state.ws = ws;
 }
 
+function drawHrTrendChart(canvasId, points, isIntraSession) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.fillStyle = "#060b14";
+  ctx.fillRect(0, 0, w, h);
+
+  if (!points || !points.length) {
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "13px system-ui, sans-serif";
+    ctx.fillText("No heart monitoring sessions available yet to plot HR trends.", 24, h / 2);
+    return;
+  }
+
+  const padL = 48;
+  const padR = 46;
+  const padT = 20;
+  const padB = 34;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+
+  const hrVals = points.map((p) => (isIntraSession ? p.hr_bpm : p.hr_avg)).filter((v) => Number.isFinite(v) && v > 0);
+  const minAll = [35, ...hrVals, ...points.map((p) => p.hr_min).filter((v) => Number.isFinite(v) && v > 0)];
+  const maxAll = [130, ...hrVals, ...points.map((p) => p.hr_max).filter((v) => Number.isFinite(v) && v > 0)];
+  const yMin = Math.max(20, Math.floor(Math.min(...minAll) / 10) * 10 - 5);
+  const yMax = Math.min(220, Math.ceil(Math.max(...maxAll) / 10) * 10 + 5);
+
+  const toX = (idx) => (points.length === 1 ? padL + plotW / 2 : padL + (idx / (points.length - 1)) * plotW);
+  const toY = (val) => padT + plotH - ((val - yMin) / Math.max(1, yMax - yMin)) * plotH;
+
+  // Normal resting HR reference band (60-100 BPM)
+  const y100 = toY(Math.min(yMax, 100));
+  const y60 = toY(Math.max(yMin, 60));
+  if (y60 > y100) {
+    ctx.fillStyle = "rgba(20, 184, 166, 0.12)";
+    ctx.fillRect(padL, y100, plotW, y60 - y100);
+  }
+
+  // Horizontal grid + BPM labels
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.18)";
+  ctx.lineWidth = 1;
+  ctx.font = "11px monospace";
+  ctx.fillStyle = "#94a3b8";
+  for (let tick = Math.ceil(yMin / 20) * 20; tick <= yMax; tick += 20) {
+    const y = toY(tick);
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(w - padR, y);
+    ctx.stroke();
+    ctx.fillText(`${tick}`, 8, y + 4);
+  }
+
+  // Min-Max HR shaded band (multi-session)
+  if (!isIntraSession && points.length >= 2) {
+    const validRangePts = points
+      .map((p, idx) => ({ idx, lo: p.hr_min, hi: p.hr_max }))
+      .filter((r) => Number.isFinite(r.lo) && Number.isFinite(r.hi));
+    if (validRangePts.length >= 2) {
+      ctx.fillStyle = "rgba(56, 189, 248, 0.15)";
+      ctx.beginPath();
+      validRangePts.forEach((r, i) => {
+        const x = toX(r.idx);
+        const y = toY(r.hi);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      for (let i = validRangePts.length - 1; i >= 0; i -= 1) {
+        const r = validRangePts[i];
+        ctx.lineTo(toX(r.idx), toY(r.lo));
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // Avg HR line
+  ctx.strokeStyle = "#38bdf8";
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  let started = false;
+  points.forEach((p, idx) => {
+    const v = isIntraSession ? p.hr_bpm : p.hr_avg;
+    if (!Number.isFinite(v) || v <= 0) return;
+    const x = toX(idx);
+    const y = toY(v);
+    if (!started) {
+      ctx.moveTo(x, y);
+      started = true;
+    } else {
+      ctx.lineTo(x, y);
+    }
+  });
+  ctx.stroke();
+
+  points.forEach((p, idx) => {
+    const v = isIntraSession ? p.hr_bpm : p.hr_avg;
+    if (!Number.isFinite(v) || v <= 0) return;
+    const x = toX(idx);
+    const y = toY(v);
+    ctx.fillStyle = p.urgency_level === "emergency_warning" ? "#ef4444" : "#38bdf8";
+    ctx.beginPath();
+    ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.fill();
+    if (points.length <= 12 || idx === 0 || idx === points.length - 1) {
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = "10px monospace";
+      ctx.fillText(`${Math.round(v)}`, x - 10, y - 8);
+    }
+  });
+
+  // SDNN secondary line (when multi-session)
+  if (!isIntraSession) {
+    const sdnnPts = points.map((p, idx) => ({ idx, val: p.rr_std })).filter((r) => Number.isFinite(r.val));
+    if (sdnnPts.length >= 1) {
+      const sdMax = Math.max(120, ...sdnnPts.map((s) => s.val));
+      const toYsd = (v) => padT + plotH - (v / sdMax) * plotH;
+      ctx.strokeStyle = "#f59e0b";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      sdnnPts.forEach((s, i) => {
+        const x = toX(s.idx);
+        const y = toYsd(s.val);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      sdnnPts.forEach((s) => {
+        ctx.fillStyle = "#f59e0b";
+        ctx.beginPath();
+        ctx.arc(toX(s.idx), toYsd(s.val), 3, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.fillStyle = "#f59e0b";
+      ctx.font = "10px monospace";
+      ctx.fillText("SDNN", w - 38, padT + 10);
+    }
+  }
+
+  // X-axis labels
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "10px monospace";
+  const stepLbl = Math.max(1, Math.ceil(points.length / 6));
+  points.forEach((p, idx) => {
+    if (idx % stepLbl !== 0 && idx !== points.length - 1) return;
+    const x = toX(idx);
+    const lbl = isIntraSession
+      ? `${p.start_sec}s`
+      : formatTimeShort(p.start_timestamp);
+    ctx.fillText(lbl, Math.max(padL, Math.min(w - 75, x - 20)), h - 10);
+  });
+}
+
+function drawIntervalsTrendChart(canvasId, points, isIntraSession) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.fillStyle = "#060b14";
+  ctx.fillRect(0, 0, w, h);
+
+  if (!points || !points.length) {
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "13px system-ui, sans-serif";
+    ctx.fillText("No interval or SQI trend data available yet.", 24, h / 2);
+    return;
+  }
+
+  const padL = 48;
+  const padR = 20;
+  const padT = 20;
+  const padB = 34;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const toX = (idx) => (points.length === 1 ? padL + plotW / 2 : padL + (idx / (points.length - 1)) * plotW);
+
+  if (isIntraSession) {
+    // Plot SQI % bars and Confidence % line across windows
+    const toY = (pct) => padT + plotH - (Math.min(100, Math.max(0, pct)) / 100) * plotH;
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.18)";
+    ctx.font = "11px monospace";
+    ctx.fillStyle = "#94a3b8";
+    [0, 25, 50, 75, 100].forEach((t) => {
+      const y = toY(t);
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(w - padR, y);
+      ctx.stroke();
+      ctx.fillText(`${t}%`, 8, y + 4);
+    });
+
+    const barW = Math.max(4, Math.min(22, plotW / Math.max(points.length * 1.6, 2)));
+    points.forEach((p, idx) => {
+      const x = toX(idx) - barW / 2;
+      const y = toY(p.sqi_score || 0);
+      ctx.fillStyle = (p.sqi_score || 0) >= 45 ? "rgba(20, 184, 166, 0.32)" : "rgba(239, 68, 68, 0.35)";
+      ctx.fillRect(x, y, barW, padT + plotH - y);
+    });
+
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    points.forEach((p, idx) => {
+      const x = toX(idx);
+      const y = toY(p.confidence || 0);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "10px monospace";
+    ctx.fillText("Window Confidence % (line) & SQI % (bars)", padL + 6, padT + 12);
+    return;
+  }
+
+  // Multi-session Intervals (QTc, QRS, PR in ms) + SQI bars
+  const yMax = 550;
+  const toYms = (ms) => padT + plotH - (Math.min(yMax, Math.max(0, ms)) / yMax) * plotH;
+
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.18)";
+  ctx.font = "11px monospace";
+  ctx.fillStyle = "#94a3b8";
+  [100, 200, 300, 450].forEach((ms) => {
+    const y = toYms(ms);
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(w - padR, y);
+    ctx.stroke();
+    ctx.fillText(`${ms}`, 8, y + 4);
+  });
+
+  // 450ms QTc upper reference line
+  ctx.save();
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = "rgba(245, 158, 11, 0.65)";
+  ctx.beginPath();
+  ctx.moveTo(padL, toYms(450));
+  ctx.lineTo(w - padR, toYms(450));
+  ctx.stroke();
+  ctx.restore();
+
+  // SQI % bars scaled at bottom 25%
+  const barW = Math.max(8, Math.min(28, plotW / Math.max(points.length * 2, 2)));
+  points.forEach((p, idx) => {
+    const sqiH = ((p.mean_sqi || 0) * 100) * 0.6;
+    const x = toX(idx) - barW / 2;
+    ctx.fillStyle = "rgba(20, 184, 166, 0.25)";
+    ctx.fillRect(x, padT + plotH - sqiH, barW, sqiH);
+  });
+
+  const seriesSpecs = [
+    { key: "qtc_interval", color: "#38bdf8" },
+    { key: "pr_interval", color: "#a78bfa" },
+    { key: "qrs_duration", color: "#14b8a6" },
+  ];
+  seriesSpecs.forEach((sp) => {
+    const pts = points.map((p, idx) => ({ idx, val: p[sp.key] })).filter((r) => Number.isFinite(r.val));
+    if (!pts.length) return;
+    ctx.strokeStyle = sp.color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    pts.forEach((pt, i) => {
+      const x = toX(pt.idx);
+      const y = toYms(pt.val);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    pts.forEach((pt) => {
+      ctx.fillStyle = sp.color;
+      ctx.beginPath();
+      ctx.arc(toX(pt.idx), toYms(pt.val), 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  });
+
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "10px monospace";
+  const stepLbl = Math.max(1, Math.ceil(points.length / 6));
+  points.forEach((p, idx) => {
+    if (idx % stepLbl !== 0 && idx !== points.length - 1) return;
+    const x = toX(idx);
+    ctx.fillText(formatTimeShort(p.start_timestamp), Math.max(padL, Math.min(w - 75, x - 20)), h - 10);
+  });
+}
+
+function drawMedicalPaperEcgStrip(canvasId, strip) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas || !strip || !strip.samples_filtered || strip.samples_filtered.length < 2) return;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+  const samples = strip.samples_filtered;
+
+  // Authentic clinical ECG paper background
+  ctx.fillStyle = "#fff8f8";
+  ctx.fillRect(0, 0, w, h);
+
+  // 1mm minor & 5mm major pink/red ECG paper grid
+  const minor = 10;
+  ctx.strokeStyle = "rgba(220, 38, 38, 0.12)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = 0; x <= w; x += minor) {
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+  }
+  for (let y = 0; y <= h; y += minor) {
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+  }
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(220, 38, 38, 0.28)";
+  ctx.beginPath();
+  for (let x = 0; x <= w; x += minor * 5) {
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+  }
+  for (let y = 0; y <= h; y += minor * 5) {
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+  }
+  ctx.stroke();
+
+  let minV = Infinity;
+  let maxV = -Infinity;
+  for (let i = 0; i < samples.length; i += 1) {
+    if (samples[i] < minV) minV = samples[i];
+    if (samples[i] > maxV) maxV = samples[i];
+  }
+  if (maxV - minV < 0.4) {
+    const mid = (maxV + minV) / 2;
+    minV = mid - 0.5;
+    maxV = mid + 0.5;
+  }
+  const pad = (maxV - minV) * 0.16;
+  minV -= pad;
+  maxV += pad;
+
+  const calZoneW = 46;
+  const plotLeft = calZoneW + 6;
+  const plotW = w - plotLeft - 12;
+  const toX = (idx) => plotLeft + (idx / (samples.length - 1)) * plotW;
+  const toY = (val) => h - 22 - ((val - minV) / (maxV - minV)) * (h - 38);
+
+  // Standard 1.0 mV calibration pulse on left
+  const baseY = toY(0);
+  const pulseTopY = Math.max(18, toY(1.0));
+  ctx.strokeStyle = "#0f172a";
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(8, baseY);
+  ctx.lineTo(16, baseY);
+  ctx.lineTo(16, pulseTopY);
+  ctx.lineTo(32, pulseTopY);
+  ctx.lineTo(32, baseY);
+  ctx.lineTo(40, baseY);
+  ctx.stroke();
+
+  // Premature / outlier beat red highlight
+  if (strip.abnormal_beat_indices && strip.abnormal_beat_indices.length) {
+    ctx.fillStyle = "rgba(220, 38, 38, 0.14)";
+    strip.abnormal_beat_indices.forEach((bIdx) => {
+      if (bIdx >= 0 && bIdx < samples.length) {
+        const cx = toX(bIdx);
+        ctx.fillRect(Math.max(plotLeft, cx - 14), 0, 28, h - 18);
+      }
+    });
+  }
+
+  // ECG trace
+  ctx.strokeStyle = "#0f172a";
+  ctx.lineWidth = 1.55;
+  ctx.beginPath();
+  const stride = Math.max(1, Math.floor(samples.length / (plotW * 2)));
+  for (let i = 0; i < samples.length; i += stride) {
+    const x = toX(i);
+    const y = toY(samples[i]);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  // R-peaks & P/T markers
+  const wm = strip.wave_markers || {};
+  (wm.p_peaks || []).forEach((p) => {
+    if (p >= 0 && p < samples.length) {
+      ctx.fillStyle = "#0284c7";
+      ctx.beginPath();
+      ctx.arc(toX(p), toY(samples[p]), 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+  (wm.t_peaks || []).forEach((p) => {
+    if (p >= 0 && p < samples.length) {
+      ctx.fillStyle = "#0d9488";
+      ctx.beginPath();
+      ctx.arc(toX(p), toY(samples[p]), 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+  (wm.r_peaks || []).forEach((p) => {
+    if (p >= 0 && p < samples.length) {
+      ctx.fillStyle = "#d97706";
+      ctx.beginPath();
+      ctx.arc(toX(p), toY(samples[p]), 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+
+  // Footer calibration stamp
+  ctx.fillStyle = "#334155";
+  ctx.font = "11px monospace";
+  ctx.fillText(
+    `25 mm/s · 10 mm/mV · ${strip.fs_hz || 250} Hz · Strip Offset: ${strip.start_sec || 0}s–${((strip.start_sec || 0) + (strip.duration_sec || 10)).toFixed(1)}s · Amber=R · Blue=P · Teal=T`,
+    10,
+    h - 6
+  );
+}
+
+function flagCssClass(flag) {
+  if (!flag) return "med-flag-na";
+  const f = flag.toLowerCase();
+  if (f.includes("within") || f === "acceptable" || f.includes("none")) return "med-flag-ok";
+  if (f.includes("above") || f.includes("below") || f === "present" || f === "degraded") return "med-flag-warn";
+  if (f.includes("not reliably")) return "med-flag-na";
+  return "med-flag-ok";
+}
+
+function buildMedicalReportHtmlBody(patientReport, sessionReport) {
+  const wf = sessionReport || (patientReport ? patientReport.selected_waveform_report : null);
+  const pt = (wf && wf.patient) || (patientReport && patientReport.patient) || {};
+  if (!wf) {
+    return `
+      <div class="med-header">
+        <div>
+          <div class="med-brand">CardioScreen Lab &middot; Clinical Screening Summary</div>
+          <h3 class="med-title">Patient Cardiac Monitoring Report</h3>
+        </div>
+        <div class="med-meta-right">
+          <div>Generated: ${escHtml(new Date().toLocaleString())}</div>
+          <div>Patient ID: <strong>${escHtml(pt.patient_id || "--")}</strong></div>
+        </div>
+      </div>
+      <p>No saved ECG recording sessions exist for this patient yet. Record a session in Real-Time Monitoring to generate a full Waveform Classification Report.</p>
+    `;
+  }
+
+  const sess = wf.session || {};
+  const cs = wf.classification_summary || {};
+  const urg = cs.urgency || { level: "routine_followup", label: "Routine Follow-Up", summary: "" };
+  const meas = wf.measurements || { items: [] };
+  const guide = wf.clinical_guidance || {};
+  const expl = wf.explainability;
+  const trends = patientReport ? patientReport.trends : null;
+
+  const probRows = Object.entries(cs.mean_class_probabilities || {})
+    .sort((a, b) => b[1] - a[1])
+    .map(([cls, p]) => {
+      const pct = (p * 100).toFixed(1);
+      return `
+        <div class="med-prob-row">
+          <span>${escHtml(cls)}</span>
+          <div class="med-prob-track"><div class="med-prob-fill" style="width:${pct}%"></div></div>
+          <span><strong>${pct}%</strong></span>
+        </div>
+      `;
+    })
+    .join("");
+
+  const s2Rows = (cs.stage2_detections || []).length
+    ? cs.stage2_detections
+        .map(
+          (s) =>
+            `<li><strong>${escHtml(s.display_name)}</strong>: flagged in ${s.window_count} window(s), peak probability ${(s.max_probability * 100).toFixed(1)}%</li>`
+        )
+        .join("")
+    : `<li>No high-acuity Stage 2 rhythm overrides triggered.</li>`;
+
+  const measRows = (meas.items || [])
+    .map(
+      (it) => `
+      <tr>
+        <td>${escHtml(it.label)}</td>
+        <td><strong>${escHtml(it.display_value)}</strong></td>
+        <td>${escHtml(it.reference_range || "--")}</td>
+        <td><span class="med-flag ${flagCssClass(it.clinical_flag)}">${escHtml(it.clinical_flag || it.status)}</span></td>
+        <td>${escHtml(it.status)}</td>
+      </tr>
+    `
+    )
+    .join("");
+
+  const winRows = (wf.windows || [])
+    .slice(0, 60)
+    .map(
+      (w) => `
+      <tr>
+        <td>${escHtml(w.start_sec)}–${escHtml(w.end_sec)} s</td>
+        <td>${escHtml(w.display_name)}</td>
+        <td>${(w.confidence * 100).toFixed(1)}%</td>
+        <td>${(w.sqi_score * 100).toFixed(0)}%</td>
+        <td>${w.hr_bpm ? `${w.hr_bpm} BPM` : "--"}</td>
+        <td>${escHtml((w.stage2_findings || []).map((f) => f.display_name).join(", ") || w.reason || "--")}</td>
+      </tr>
+    `
+    )
+    .join("");
+
+  const trendRows =
+    trends && trends.session_series && trends.session_series.length
+      ? trends.session_series
+          .map(
+            (s) => `
+          <tr>
+            <td>${escHtml(s.session_id)}</td>
+            <td>${escHtml(new Date(s.start_timestamp).toLocaleString())}</td>
+            <td>${escHtml(s.duration_sec)} s</td>
+            <td>${s.hr_avg !== null ? `${s.hr_avg} BPM` : "--"}</td>
+            <td>${s.rr_std !== null ? `${s.rr_std} ms` : "--"}</td>
+            <td>${s.qtc_interval !== null ? `${s.qtc_interval} ms` : "--"}</td>
+            <td>${(s.mean_sqi * 100).toFixed(0)}%</td>
+            <td>${escHtml(s.dominant_class)}</td>
+          </tr>
+        `
+          )
+          .join("")
+      : "";
+
+  const emgList = [...(wf.emergency_events || []), ...(patientReport ? patientReport.emergency_events || [] : [])];
+  const uniqueEmg = Array.from(new Map(emgList.map((e) => [e.alert_id, e])).values());
+  const emgHtml = uniqueEmg.length
+    ? uniqueEmg
+        .map(
+          (e) =>
+            `<li>[${escHtml(new Date(e.timestamp_utc).toLocaleString())}] <strong>${escHtml(e.trigger_type)}</strong> — ${escHtml(e.reason)} (Channels: ${escHtml((e.channels_attempted || []).join(", "))})</li>`
+        )
+        .join("")
+    : `<li>No critical emergency escalations recorded.</li>`;
+
+  const explHtml =
+    expl && expl.top_supporting_features
+      ? expl.top_supporting_features
+          .map((f) => `<li>${escHtml(f.label)} = ${escHtml(f.model_input_value)} (+${f.contribution.toFixed(3)})</li>`)
+          .join("")
+      : `<li>Feature attribution unavailable or withheld due to signal quality gating.</li>`;
+
+  return `
+    <div class="med-header">
+      <div>
+        <div class="med-brand">CardioScreen Lab &middot; Automated Single-Lead ECG Screening Report</div>
+        <h3 class="med-title">Patient Monitoring &amp; Waveform Classification Report</h3>
+      </div>
+      <div class="med-meta-right">
+        <div>Report ID: <strong>${escHtml(wf.report_id)}</strong></div>
+        <div>Generated: ${escHtml(new Date(wf.generated_at_utc).toLocaleString())}</div>
+        <div class="med-urgency-pill med-urg-${escHtml(urg.level)}">${escHtml(urg.label)}</div>
+      </div>
+    </div>
+
+    <div class="med-section">
+      <h4 class="med-section-title">1. Patient Demographics &amp; Recording Acquisition</h4>
+      <div class="med-grid-2">
+        <table class="med-kv-table">
+          <tbody>
+            <tr><th>Patient ID / Code</th><td><strong>${escHtml(pt.patient_id)}</strong> (${escHtml(pt.display_alias || "--")})</td></tr>
+            <tr><th>Age Group / Sex</th><td>${escHtml(pt.age_group || "unspecified")} / ${escHtml(pt.sex || "unspecified")}</td></tr>
+            <tr><th>Emergency Contact</th><td>${escHtml(pt.emergency_contact_name || "--")} ${pt.emergency_contact_phone ? `(${escHtml(pt.emergency_contact_phone)})` : ""}</td></tr>
+            <tr><th>Attending Clinician</th><td>${escHtml(pt.clinician_name || "Unassigned")}</td></tr>
+            <tr><th>Clinical Notes</th><td>${escHtml(pt.notes || "None recorded")}</td></tr>
+          </tbody>
+        </table>
+        <table class="med-kv-table">
+          <tbody>
+            <tr><th>Session ID</th><td><code>${escHtml(sess.session_id)}</code></td></tr>
+            <tr><th>Acquisition Window</th><td>${escHtml(new Date(sess.start_timestamp).toLocaleString())} &rarr; ${escHtml(new Date(sess.end_timestamp).toLocaleTimeString())} (${escHtml(sess.duration_sec)} s)</td></tr>
+            <tr><th>Device / Lead</th><td>${escHtml(sess.device_id)} &middot; ${escHtml(sess.lead_configuration)}</td></tr>
+            <tr><th>Sampling &amp; Filters</th><td>${escHtml(sess.sampling_frequency)} Hz &rarr; ${escHtml(sess.target_fs_hz)} Hz &middot; ${escHtml(sess.filter_settings)}</td></tr>
+            <tr><th>Packet Integrity &amp; Model</th><td>Lost: ${escHtml(sess.missing_data_indicators?.packets_lost ?? 0)} (${escHtml(sess.missing_data_indicators?.packet_loss_percent ?? 0)}%) &middot; Model: ${escHtml(sess.model_version)}</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="med-section">
+      <h4 class="med-section-title">2. Waveform Classification Verdict &amp; Screening Impression</h4>
+      <div class="med-grid-2">
+        <div>
+          <p style="margin:0 0 0.4rem;"><strong>Dominant Classification:</strong> ${escHtml(cs.dominant_display_name)}</p>
+          <p style="margin:0 0 0.5rem;">Windows Analyzed: <strong>${escHtml(cs.windows_analyzed)}</strong> &middot; Mean Confidence: <strong>${((cs.mean_confidence || 0) * 100).toFixed(1)}%</strong> &middot; Mean SQI: <strong>${((cs.mean_sqi || 0) * 100).toFixed(0)}%</strong></p>
+          <ul class="compact-list">${(cs.clinical_impression || []).map((line) => `<li>${escHtml(line)}</li>`).join("")}</ul>
+          <p style="margin:0.5rem 0 0.25rem;"><strong>Stage 2 High-Acuity Rhythm Screening:</strong></p>
+          <ul class="compact-list">${s2Rows}</ul>
+        </div>
+        <div>
+          <p style="margin:0 0 0.4rem;"><strong>Mean Stage 1 Class Probabilities Across Session:</strong></p>
+          ${probRows || '<p style="color:#64748b;">Probability breakdown unavailable.</p>'}
+        </div>
+      </div>
+    </div>
+
+    <div class="med-section">
+      <h4 class="med-section-title">3. Calibrated Single-Lead ECG Strip (25 mm/s &middot; 10 mm/mV)</h4>
+      <div class="med-ecg-strip-wrap">
+        <canvas id="pr-report-ecg-canvas" class="med-ecg-canvas" width="960" height="220" aria-label="Medical ECG diagnostic print strip"></canvas>
+      </div>
+    </div>
+
+    <div class="med-section">
+      <h4 class="med-section-title">4. Quantitative ECG Measurements &amp; Reference Ranges</h4>
+      <table class="med-data-table">
+        <thead>
+          <tr>
+            <th>Parameter</th>
+            <th>Measured Value</th>
+            <th>Reference Range</th>
+            <th>Clinical Flag</th>
+            <th>Reliability</th>
+          </tr>
+        </thead>
+        <tbody>${measRows}</tbody>
+      </table>
+    </div>
+
+    ${
+      trendRows
+        ? `
+    <div class="med-section">
+      <h4 class="med-section-title">5. Longitudinal Heart Monitoring Trends (${escHtml(trends.session_count)} Session(s), ${escHtml(Math.round(trends.total_monitored_sec))} s Total)</h4>
+      <ul class="compact-list" style="margin-bottom:0.5rem;">${(trends.clinical_trend_notes || []).map((n) => `<li>${escHtml(n)}</li>`).join("")}</ul>
+      <table class="med-data-table">
+        <thead>
+          <tr><th>Session ID</th><th>Recorded At</th><th>Duration</th><th>Avg HR</th><th>SDNN</th><th>QTc</th><th>Mean SQI</th><th>Dominant Pattern</th></tr>
+        </thead>
+        <tbody>${trendRows}</tbody>
+      </table>
+    </div>`
+        : ""
+    }
+
+    <div class="med-section">
+      <h4 class="med-section-title">6. Window-by-Window Waveform Classification Log</h4>
+      <table class="med-data-table">
+        <thead>
+          <tr><th>Window</th><th>Classification</th><th>Confidence</th><th>SQI</th><th>HR</th><th>Notes / Stage 2</th></tr>
+        </thead>
+        <tbody>${winRows || '<tr><td colspan="6">Recording shorter than 5-second analysis window.</td></tr>'}</tbody>
+      </table>
+    </div>
+
+    <div class="med-section">
+      <h4 class="med-section-title">7. Explainable AI Attribution, Clinical Guidance &amp; Escalation Log</h4>
+      <div class="med-grid-2">
+        <div>
+          <p style="margin:0 0 0.3rem;"><strong>Top Model Input Attribution (44 Features):</strong></p>
+          <ul class="compact-list">${explHtml}</ul>
+          <p style="margin:0.6rem 0 0.3rem;"><strong>Emergency Escalation History:</strong></p>
+          <ul class="compact-list">${emgHtml}</ul>
+        </div>
+        <div>
+          <p style="margin:0 0 0.3rem;"><strong>Recommended Next Steps (${escHtml(urg.label)}):</strong></p>
+          <ul class="compact-list">
+            <li><strong>Clinical Evaluation:</strong> ${escHtml(guide.clinical_evaluation || "--")}</li>
+            <li><strong>Mechanism:</strong> ${escHtml(guide.electrical_mechanism || "--")}</li>
+            <li><strong>Urgency Summary:</strong> ${escHtml(urg.summary || "--")}</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="med-section">
+      <div class="med-signoff-grid">
+        <div class="med-signoff-box">Reviewed By (Clinician Name / ID)</div>
+        <div class="med-signoff-box">Signature</div>
+        <div class="med-signoff-box">Date / Time / Facility</div>
+      </div>
+      <div class="med-disclaimer">${escHtml(wf.disclaimer)}</div>
+    </div>
+  `;
+}
+
+function renderRecordsTrendsAndReport(patientReport, sessionReportOverride = null) {
+  state.currentPatientReport = patientReport;
+  const activeWf = sessionReportOverride || (patientReport ? patientReport.selected_waveform_report : null);
+  state.currentSessionReport = activeWf;
+
+  const trends = patientReport ? patientReport.trends : null;
+  const kpiBox = document.getElementById("pr-trend-kpis");
+  const subEl = document.getElementById("pr-trends-subtitle");
+  const insightsUl = document.getElementById("pr-trend-insights");
+  const burdenBox = document.getElementById("pr-rhythm-burden-box");
+
+  if (trends && kpiBox) {
+    const k = trends.summary_kpis || {};
+    subEl.textContent = `Patient: ${patientReport.patient.patient_id} (${patientReport.patient.display_alias}) · ${trends.session_count} saved session(s) · ${(trends.total_monitored_sec / 60).toFixed(1)} min total monitoring`;
+    const kpiItems = [
+      ["Sessions / Duration", `${trends.session_count}`, `${Math.round(trends.total_monitored_sec)} s total`],
+      ["Mean Heart Rate", k.mean_hr_bpm !== null ? `${k.mean_hr_bpm} BPM` : "--", k.min_session_hr_bpm !== null ? `Range: ${k.min_session_hr_bpm}–${k.max_session_hr_bpm}` : "No HR data"],
+      ["HRV (SDNN / RMSSD)", k.mean_sdnn_ms !== null ? `${k.mean_sdnn_ms} ms` : "--", k.mean_rmssd_ms !== null ? `RMSSD: ${k.mean_rmssd_ms} ms` : "Awaiting multi-beat RR"],
+      ["Mean QTc / SQI", k.mean_qtc_ms !== null ? `${k.mean_qtc_ms} ms` : "--", `SQI: ${k.mean_sqi_percent ?? "--"}%`],
+      ["Ectopic / Emergency", `${k.total_premature_beats} premature`, `${k.total_emergency_events} emergency alert(s)`],
+    ];
+    kpiBox.innerHTML = "";
+    kpiItems.forEach(([lbl, val, meta]) => {
+      const card = document.createElement("div");
+      card.className = "results-box";
+      card.innerHTML = `<div class="kpi-label">${escHtml(lbl)}</div><div class="kpi-value" style="font-size:1.12rem;">${escHtml(val)}</div><div class="kpi-meta">${escHtml(meta)}</div>`;
+      kpiBox.appendChild(card);
+    });
+
+    const useIntra = (trends.session_series || []).length <= 1 && (trends.intra_session_series || []).length > 0;
+    const seriesToPlot = useIntra ? trends.intra_session_series : trends.session_series;
+    document.getElementById("pr-hr-trend-cap").textContent = useIntra
+      ? "Intra-session 5s window trend (1 session saved so far) · Cyan: Window HR (BPM) · Green band: 60–100 BPM"
+      : "Longitudinal multi-session trend · Cyan: Avg HR (BPM) · Shaded: Min–Max HR · Amber: SDNN (ms)";
+    drawHrTrendChart("pr-hr-trend-canvas", seriesToPlot, useIntra);
+    drawIntervalsTrendChart("pr-intervals-trend-canvas", seriesToPlot, useIntra);
+
+    burdenBox.innerHTML = "";
+    burdenBox.classList.remove("muted");
+    if (!trends.rhythm_burden || !trends.rhythm_burden.length) {
+      burdenBox.textContent = "No classified windows across saved sessions yet.";
+    } else {
+      trends.rhythm_burden.forEach((b) => {
+        const row = document.createElement("div");
+        row.className = "burden-row";
+        row.innerHTML = `
+          <div class="burden-row-head"><span>${escHtml(b.display_name)}</span><span><strong>${b.percent}%</strong> (${b.window_count} win)</span></div>
+          <div class="burden-track"><div class="burden-fill" style="width:${b.percent}%"></div></div>
+        `;
+        burdenBox.appendChild(row);
+      });
+    }
+
+    insightsUl.innerHTML = "";
+    (trends.clinical_trend_notes || []).forEach((note) => {
+      const li = document.createElement("li");
+      li.textContent = note;
+      insightsUl.appendChild(li);
+    });
+  }
+
+  const sheet = document.getElementById("medical-report-sheet");
+  const statusEl = document.getElementById("pr-report-status");
+  const printBtn = document.getElementById("pr-print-report-btn");
+  const htmlBtn = document.getElementById("pr-download-html-btn");
+  const jsonBtn = document.getElementById("pr-download-json-btn");
+
+  sheet.innerHTML = buildMedicalReportHtmlBody(patientReport, activeWf);
+  sheet.hidden = false;
+  printBtn.disabled = false;
+  htmlBtn.disabled = false;
+  jsonBtn.disabled = false;
+
+  if (activeWf) {
+    statusEl.textContent = `Showing Medical-Grade Report ${activeWf.report_id} (${activeWf.classification_summary.dominant_display_name})`;
+    drawMedicalPaperEcgStrip("pr-report-ecg-canvas", activeWf.waveform_strip);
+  } else {
+    statusEl.textContent = `Showing patient summary for ${patientReport?.patient?.patient_id || "--"} (no recorded sessions yet).`;
+  }
+}
+
+async function loadPatientReport(patientId, sessionId = null) {
+  if (!patientId) return;
+  state.selectedPatientId = patientId;
+  const sel = document.getElementById("pr-patient-select");
+  if (sel && sel.value !== patientId) sel.value = patientId;
+  const qs = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
+  const report = await apiJson(`/api/patients/${encodeURIComponent(patientId)}/report${qs}`);
+  renderRecordsTrendsAndReport(report);
+  announce(`Loaded medical report and monitoring trends for ${patientId}`);
+}
+
+async function loadSessionWaveformReport(sessionId) {
+  const wf = await apiJson(`/api/recordings/${encodeURIComponent(sessionId)}/report`);
+  const pid = wf.patient?.patient_id;
+  if (pid && (!state.currentPatientReport || state.currentPatientReport.patient.patient_id !== pid)) {
+    try {
+      const ptRpt = await apiJson(`/api/patients/${encodeURIComponent(pid)}/report?session_id=${encodeURIComponent(sessionId)}`);
+      state.selectedPatientId = pid;
+      renderRecordsTrendsAndReport(ptRpt, wf);
+    } catch {
+      renderRecordsTrendsAndReport(null, wf);
+    }
+  } else {
+    renderRecordsTrendsAndReport(state.currentPatientReport, wf);
+  }
+  document.getElementById("pr-report-container").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function downloadMedicalHtmlReport() {
+  const sheet = document.getElementById("medical-report-sheet");
+  if (!sheet || sheet.hidden) return;
+  const clone = sheet.cloneNode(true);
+  const origCanvas = document.getElementById("pr-report-ecg-canvas");
+  const clonedCanvas = clone.querySelector("#pr-report-ecg-canvas");
+  if (origCanvas && clonedCanvas) {
+    const img = document.createElement("img");
+    img.src = origCanvas.toDataURL("image/png");
+    img.alt = "Calibrated Single-Lead ECG Strip";
+    img.style.width = "100%";
+    img.style.display = "block";
+    clonedCanvas.replaceWith(img);
+  }
+  const docHtml = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>CardioScreen Clinical ECG Report</title>
+<style>
+  body { font-family: "Segoe UI", system-ui, sans-serif; color: #0f172a; margin: 24px; background: #fff; font-size: 13px; line-height: 1.45; }
+  .med-header { display: flex; justify-content: space-between; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 14px; }
+  .med-brand { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #0f766e; font-weight: 700; }
+  .med-title { margin: 4px 0 0; font-size: 18px; }
+  .med-meta-right { text-align: right; font-size: 12px; }
+  .med-urgency-pill { display: inline-block; margin-top: 4px; padding: 3px 8px; border-radius: 4px; font-weight: 700; font-size: 11px; }
+  .med-urg-routine_followup { background: #ccfbf1; color: #115e59; border: 1px solid #14b8a6; }
+  .med-urg-prompt_assessment { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; }
+  .med-urg-emergency_warning { background: #fee2e2; color: #991b1b; border: 1px solid #dc2626; }
+  .med-section { margin-bottom: 16px; page-break-inside: avoid; }
+  .med-section-title { margin: 0 0 8px; padding: 4px 8px; background: #f1f5f9; border-left: 4px solid #0f766e; font-size: 12px; text-transform: uppercase; }
+  .med-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; }
+  th { background: #f1f5f9; }
+  .med-flag { padding: 2px 5px; border-radius: 3px; font-size: 11px; font-weight: 600; }
+  .med-flag-ok { background: #dcfce7; color: #166534; }
+  .med-flag-warn { background: #fef3c7; color: #92400e; }
+  .med-flag-na { background: #f1f5f9; color: #475569; }
+  .med-prob-row { display: grid; grid-template-columns: 180px 1fr 50px; align-items: center; gap: 6px; margin-bottom: 4px; }
+  .med-prob-track { height: 8px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
+  .med-prob-fill { height: 100%; background: #0d9488; }
+  .med-signoff-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 22px; }
+  .med-signoff-box { border-top: 1px solid #475569; padding-top: 4px; font-size: 11px; color: #334155; }
+  .med-disclaimer { margin-top: 12px; padding: 8px 10px; border: 1px solid #f59e0b; background: #fffbeb; color: #78350f; font-size: 11px; }
+</style></head><body>${clone.innerHTML}</body></html>`;
+  const blob = new Blob([docHtml], { type: "text/html" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  const idPart = state.currentSessionReport?.report_id || state.currentPatientReport?.report_id || "cardioscreen-report";
+  a.download = `${idPart}.html`;
+  a.click();
+}
+
 async function refreshRecordsView() {
   const q = document.getElementById("pr-search").value || "";
-  const [pData, rData] = await Promise.all([
+  const [pData, rData, emgData] = await Promise.all([
     apiJson(`/api/patients?q=${encodeURIComponent(q)}`),
     apiJson("/api/recordings"),
+    apiJson("/api/emergency/logs?limit=25"),
   ]);
+  state.patientsCache = pData.patients || [];
 
   const pBody = document.getElementById("pr-patients-body");
   pBody.innerHTML = "";
   if (!pData.patients.length) {
-    pBody.innerHTML = `<tr><td colspan="5" class="muted">No registered patients match filter.</td></tr>`;
+    pBody.innerHTML = `<tr><td colspan="7" class="muted">No registered patients match filter.</td></tr>`;
   } else {
     pData.patients.forEach((p) => {
       const tr = document.createElement("tr");
-      [p.patient_id, p.display_alias, p.age_group, p.consent_status, p.notes || "--"].forEach((v) => {
+      const emgContact = p.emergency_contact_phone
+        ? `${p.emergency_contact_name || "Contact"} (${p.emergency_contact_phone})`
+        : "--";
+      [
+        p.patient_id,
+        p.display_alias,
+        `${p.age_group || "unspecified"} / ${p.sex || "unspecified"}`,
+        emgContact,
+        p.consent_status,
+        p.notes || "--",
+      ].forEach((v) => {
         const td = document.createElement("td");
         td.textContent = v;
         tr.appendChild(td);
       });
+      const actTd = document.createElement("td");
+      const rptBtn = document.createElement("button");
+      rptBtn.type = "button";
+      rptBtn.className = "btn btn-primary";
+      rptBtn.textContent = "Trends & Report";
+      rptBtn.addEventListener("click", () => loadPatientReport(p.patient_id));
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "btn btn-secondary";
+      editBtn.style.marginLeft = "0.35rem";
+      editBtn.textContent = "Edit";
+      editBtn.addEventListener("click", () => openPatientEditDialog(p));
+
+      actTd.appendChild(rptBtn);
+      actTd.appendChild(editBtn);
+      tr.appendChild(actTd);
       pBody.appendChild(tr);
     });
   }
 
+  // Populate Patient selector for Trends & Report
+  const ptSel = document.getElementById("pr-patient-select");
+  if (ptSel) {
+    ptSel.innerHTML = "";
+    if (!pData.patients.length) {
+      ptSel.innerHTML = `<option value="">-- No patients registered --</option>`;
+    } else {
+      pData.patients.forEach((p) => {
+        const opt = document.createElement("option");
+        opt.value = p.patient_id;
+        opt.textContent = `${p.patient_id} (${p.display_alias})`;
+        ptSel.appendChild(opt);
+      });
+      const recPatientIds = new Set((rData.recordings || []).map((r) => r.patient_id));
+      const fallbackPid =
+        pData.patients.find((p) => recPatientIds.has(p.patient_id))?.patient_id || pData.patients[0].patient_id;
+      const targetPid =
+        state.selectedPatientId && pData.patients.some((p) => p.patient_id === state.selectedPatientId)
+          ? state.selectedPatientId
+          : fallbackPid;
+      ptSel.value = targetPid;
+      state.selectedPatientId = targetPid;
+    }
+  }
+
+  const filterOnlySelected = document.getElementById("pr-filter-by-patient")?.checked;
+  const visibleSessions =
+    filterOnlySelected && state.selectedPatientId
+      ? (rData.recordings || []).filter((r) => r.patient_id === state.selectedPatientId)
+      : (rData.recordings || []);
+
   const rBody = document.getElementById("pr-sessions-body");
   rBody.innerHTML = "";
-  if (!rData.recordings.length) {
-    rBody.innerHTML = `<tr><td colspan="6" class="muted">No saved monitoring sessions yet.</td></tr>`;
+  if (!visibleSessions.length) {
+    rBody.innerHTML = `<tr><td colspan="7" class="muted">No saved monitoring sessions match filter.</td></tr>`;
   } else {
-    rData.recordings.forEach((rec) => {
+    visibleSessions.forEach((rec) => {
       const tr = document.createElement("tr");
       [
         rec.session_id,
         rec.patient_id,
+        formatTimeShort(rec.start_timestamp),
         `${rec.duration_sec} s`,
         `${rec.device_id} (${rec.source_mode})`,
         rec.dominant_class,
@@ -1018,28 +1948,90 @@ async function refreshRecordsView() {
         tr.appendChild(td);
       });
       const actTd = document.createElement("td");
+      const wfBtn = document.createElement("button");
+      wfBtn.type = "button";
+      wfBtn.className = "btn btn-primary";
+      wfBtn.textContent = "Waveform Report";
+      wfBtn.addEventListener("click", () => loadSessionWaveformReport(rec.session_id));
+
       const openBtn = document.createElement("button");
       openBtn.type = "button";
       openBtn.className = "btn btn-secondary";
-      openBtn.textContent = "Open";
+      openBtn.style.marginLeft = "0.35rem";
+      openBtn.textContent = "Quick View";
       openBtn.addEventListener("click", () => openRecordingDialog(rec.session_id));
 
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "btn btn-danger";
-      delBtn.style.marginLeft = "0.4rem";
+      delBtn.style.marginLeft = "0.35rem";
       delBtn.textContent = "Delete";
       delBtn.addEventListener("click", async () => {
         await apiJson(`/api/recordings/${encodeURIComponent(rec.session_id)}`, { method: "DELETE" });
         refreshRecordsView();
       });
 
+      actTd.appendChild(wfBtn);
       actTd.appendChild(openBtn);
       actTd.appendChild(delBtn);
       tr.appendChild(actTd);
       rBody.appendChild(tr);
     });
   }
+
+  renderEmergencyLogsTable(emgData.logs || []);
+
+  if (state.selectedPatientId) {
+    await loadPatientReport(state.selectedPatientId);
+  }
+}
+
+function renderEmergencyLogsTable(logs) {
+  const tbody = document.getElementById("pr-emergency-log-body");
+  if (!tbody) return;
+  tbody.innerHTML = "";
+  if (!logs.length) {
+    tbody.innerHTML = `<tr><td colspan="7" class="muted">No emergency cardiac alerts logged.</td></tr>`;
+    return;
+  }
+  logs.forEach((ev) => {
+    const tr = document.createElement("tr");
+    const channels = Object.entries(ev.delivery_results || {})
+      .map(([ch, res]) => `${ch}: ${res.status}`)
+      .join(" · ");
+    [
+      formatTimeShort(ev.timestamp_utc),
+      ev.patient_id,
+      ev.is_test ? `${ev.trigger_type} (TEST)` : ev.trigger_type,
+      ev.reason,
+      ev.hr_bpm ? `${ev.hr_bpm} BPM` : "--",
+      channels,
+    ].forEach((v) => {
+      const td = document.createElement("td");
+      td.textContent = v;
+      tr.appendChild(td);
+    });
+    const actTd = document.createElement("td");
+    if (ev.acknowledged) {
+      const sp = document.createElement("span");
+      sp.className = "badge badge-ok";
+      sp.textContent = "Acknowledged";
+      actTd.appendChild(sp);
+    } else {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-secondary";
+      btn.textContent = "Acknowledge";
+      btn.addEventListener("click", async () => {
+        await apiJson(`/api/emergency/${encodeURIComponent(ev.alert_id)}/acknowledge`, { method: "POST" });
+        const fresh = await apiJson("/api/emergency/logs?limit=25");
+        renderEmergencyLogsTable(fresh.logs || []);
+      });
+      actTd.appendChild(btn);
+    }
+    tr.appendChild(actTd);
+    tbody.appendChild(tr);
+  });
 }
 
 async function openRecordingDialog(sessionId) {
@@ -1388,11 +2380,247 @@ async function refreshPacemakerSim() {
 }
 
 async function refreshSettings() {
-  const cfg = await apiJson("/api/settings");
+  const [cfg, emg] = await Promise.all([
+    apiJson("/api/settings"),
+    apiJson("/api/emergency/config"),
+  ]);
   const notchSel = document.getElementById("set-notch");
   if (!cfg.preprocessing.apply_notch) notchSel.value = "0";
   else notchSel.value = String(Math.round(cfg.preprocessing.notch_freq_hz));
   document.getElementById("set-invert").checked = Boolean(cfg.invert_polarity);
+  populateEmergencyConfigForm(emg);
+}
+
+function populateEmergencyConfigForm(emg) {
+  if (!emg) return;
+  state.emergencyConfig = emg;
+  const badge = document.getElementById("global-emg-badge");
+  if (badge) {
+    setBadge(
+      badge,
+      emg.enabled ? (emg.primary_contact_phone ? `Emergency: ${emg.primary_contact_phone}` : "Emergency: Armed") : "Emergency: Off",
+      emg.enabled ? "ok" : "neutral"
+    );
+  }
+  const setVal = (id, v) => {
+    const el = document.getElementById(id);
+    if (el && v !== undefined && v !== null) el.value = v;
+  };
+  const setChk = (id, v) => {
+    const el = document.getElementById(id);
+    if (el) el.checked = Boolean(v);
+  };
+  setVal("emg-cfg-ems", emg.emergency_services_number || "112");
+  setVal("emg-cfg-cname", emg.primary_contact_name || "");
+  setVal("emg-cfg-cphone", emg.primary_contact_phone || "");
+  setVal("emg-cfg-sphone", emg.secondary_contact_phone || "");
+  setVal("emg-cfg-countdown", emg.countdown_seconds ?? 10);
+  setVal("emg-cfg-cooldown", emg.cooldown_seconds ?? 60);
+  setVal("emg-cfg-webhook", emg.webhook_url || "");
+  setVal("emg-cfg-tw-sid", emg.twilio_account_sid || "");
+  setVal("emg-cfg-tw-tok", "");
+  const tokEl = document.getElementById("emg-cfg-tw-tok");
+  if (tokEl) tokEl.placeholder = emg.twilio_auth_token_configured ? "Configured (leave blank to keep)" : "Enter Twilio Auth Token";
+  setVal("emg-cfg-tw-from", emg.twilio_from_number || "");
+  setChk("emg-cfg-tw-call", emg.twilio_enable_voice_call);
+  setChk("emg-cfg-tw-sms", emg.twilio_enable_sms);
+  setChk("emg-cfg-enabled", emg.enabled);
+  setChk("emg-cfg-auto", emg.auto_trigger_on_critical);
+  setChk("emg-cfg-siren", emg.enable_audio_siren);
+  setChk("emg-cfg-notif", emg.enable_browser_notification);
+}
+
+function startEmergencySiren() {
+  if (state.emergencyConfig && state.emergencyConfig.enable_audio_siren === false) return;
+  if (state.emergencySirenMuted || state.emergencySirenTimer) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!state.emergencyAudioCtx) state.emergencyAudioCtx = new AudioCtx();
+    const ctx = state.emergencyAudioCtx;
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+
+    const beep = () => {
+      if (state.emergencySirenMuted) return;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      osc.frequency.setValueAtTime(660, ctx.currentTime + 0.18);
+      gain.gain.setValueAtTime(0.16, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.36);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.38);
+    };
+    beep();
+    state.emergencySirenTimer = setInterval(beep, 850);
+  } catch {}
+}
+
+function stopEmergencySiren() {
+  if (state.emergencySirenTimer) {
+    clearInterval(state.emergencySirenTimer);
+    state.emergencySirenTimer = null;
+  }
+}
+
+function updateEmergencyLinksUI(patientId, reason, hrBpm, linksOverride = null) {
+  const cfg = state.emergencyConfig || {};
+  const pt = (state.patientsCache || []).find((p) => p.patient_id === patientId);
+  const emsNum = (linksOverride?.emergency_services_number) || cfg.emergency_services_number || "112";
+  const contactPhone = (linksOverride?.contact_phone) || pt?.emergency_contact_phone || cfg.primary_contact_phone || "";
+  const contactName = (linksOverride?.contact_name) || pt?.emergency_contact_name || cfg.primary_contact_name || "Emergency Contact";
+
+  const emsLink = document.getElementById("emg-call-ems-link");
+  emsLink.href = `tel:${emsNum}`;
+  emsLink.textContent = `Call Emergency Services (${emsNum})`;
+
+  const cLink = document.getElementById("emg-call-contact-link");
+  const smsLink = document.getElementById("emg-sms-contact-link");
+  if (contactPhone) {
+    cLink.hidden = false;
+    cLink.href = `tel:${contactPhone}`;
+    cLink.textContent = `Call ${contactName} (${contactPhone})`;
+    smsLink.hidden = false;
+    const msg = encodeURIComponent(
+      `CARDIAC EMERGENCY ALERT: Patient ${patientId || "Active"}. ${hrBpm ? `HR ${hrBpm} BPM. ` : ""}${reason}. Please respond immediately.`
+    );
+    smsLink.href = `sms:${contactPhone}?body=${msg}`;
+  } else {
+    cLink.hidden = true;
+    smsLink.hidden = true;
+  }
+}
+
+function renderEmergencyDispatchStatus(event) {
+  state.activeEmergencyAlertId = event.alert_id;
+  updateEmergencyLinksUI(event.patient_id, event.reason, event.hr_bpm, event.call_links);
+  const box = document.getElementById("emg-dispatch-status");
+  const items = Object.entries(event.delivery_results || {})
+    .map(([ch, res]) => `<li><strong>${escHtml(ch)}</strong>: ${escHtml(res.status)}${res.status_code ? ` (HTTP ${res.status_code})` : ""}${res.error ? ` — ${escHtml(res.error)}` : ""}</li>`)
+    .join("");
+  box.innerHTML = `<p style="margin:0 0 0.35rem;"><strong>Alert Dispatched</strong> (ID: <code>${escHtml(event.alert_id)}</code> at ${escHtml(formatTimeShort(event.timestamp_utc))})</p><ul class="compact-list">${items}</ul>`;
+}
+
+async function dispatchEmergencyNow(isTest = false) {
+  if (state.emergencyCountdownTimer) {
+    clearInterval(state.emergencyCountdownTimer);
+    state.emergencyCountdownTimer = null;
+  }
+  const cdBox = document.getElementById("emg-countdown-box");
+  if (cdBox) cdBox.hidden = true;
+  const cancelBtn = document.getElementById("emg-cancel-countdown-btn");
+  if (cancelBtn) cancelBtn.hidden = true;
+
+  const ctx = state.activeEmergencyContext || {};
+  const symptoms = [...document.querySelectorAll(".emg-sym-cb:checked")].map((cb) => cb.value);
+  const pid = ctx.patient_id || document.getElementById("rt-patient-select")?.value || state.selectedPatientId || "UNASSIGNED";
+
+  const res = await apiJson("/api/emergency/trigger", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      patient_id: pid,
+      trigger_type: isTest ? "test_alert" : (ctx.trigger_type || "manual_heart_attack_sos"),
+      reason: ctx.reason || "Heart Attack / Chest Pain Emergency SOS activated",
+      hr_bpm: ctx.hr_bpm || null,
+      predicted_class: ctx.predicted_class || null,
+      urgency_level: "emergency_warning",
+      symptoms,
+      is_test: isTest,
+    }),
+  });
+  renderEmergencyDispatchStatus(res.event);
+  if (state.activeView === "records") {
+    const fresh = await apiJson("/api/emergency/logs?limit=25");
+    renderEmergencyLogsTable(fresh.logs || []);
+  }
+}
+
+function openEmergencyDialog(ctx, autoCountdownSec = 0) {
+  state.activeEmergencyContext = ctx;
+  state.emergencySirenMuted = false;
+  document.getElementById("emg-mute-btn").textContent = "Mute Siren";
+  document.getElementById("emg-type-badge").textContent = ctx.is_test
+    ? "TEST EMERGENCY DRILL"
+    : ctx.trigger_type === "auto_critical_rhythm"
+    ? "AUTO CRITICAL RHYTHM DETECTED"
+    : "HEART ATTACK / CARDIAC SOS";
+
+  const sumBox = document.getElementById("emg-alert-summary");
+  sumBox.innerHTML = `
+    <p style="margin:0 0 0.25rem;"><strong>Patient:</strong> ${escHtml(ctx.patient_id || "Active")} &middot; <strong>HR:</strong> ${ctx.hr_bpm ? `${ctx.hr_bpm} BPM` : "--"}</p>
+    <p style="margin:0;"><strong>Trigger Reason:</strong> ${escHtml(ctx.reason)}</p>
+  `;
+  updateEmergencyLinksUI(ctx.patient_id, ctx.reason, ctx.hr_bpm);
+  document.getElementById("emg-dispatch-status").innerHTML = `<p class="muted">Ready to send alert / call configured emergency contact.</p>`;
+
+  const dlg = document.getElementById("emergency-dialog");
+  if (!dlg.open) dlg.showModal();
+  startEmergencySiren();
+
+  if ("Notification" in window && state.emergencyConfig?.enable_browser_notification !== false) {
+    if (Notification.permission === "granted") {
+      new Notification("CARDIOSCREEN EMERGENCY ALERT", { body: `${ctx.patient_id}: ${ctx.reason}` });
+    } else if (Notification.permission === "default") {
+      Notification.requestPermission().catch(() => {});
+    }
+  }
+
+  if (state.emergencyCountdownTimer) {
+    clearInterval(state.emergencyCountdownTimer);
+    state.emergencyCountdownTimer = null;
+  }
+  const cdBox = document.getElementById("emg-countdown-box");
+  const cancelBtn = document.getElementById("emg-cancel-countdown-btn");
+  if (autoCountdownSec > 0) {
+    let rem = autoCountdownSec;
+    cdBox.hidden = false;
+    cancelBtn.hidden = false;
+    cdBox.textContent = `Auto-dispatching emergency alert & call in ${rem} s...`;
+    state.emergencyCountdownTimer = setInterval(() => {
+      rem -= 1;
+      if (rem <= 0) {
+        clearInterval(state.emergencyCountdownTimer);
+        state.emergencyCountdownTimer = null;
+        dispatchEmergencyNow(Boolean(ctx.is_test));
+      } else {
+        cdBox.textContent = `Auto-dispatching emergency alert & call in ${rem} s...`;
+      }
+    }, 1000);
+  } else {
+    cdBox.hidden = true;
+    cancelBtn.hidden = true;
+  }
+}
+
+function handleIncomingEmergencyTrigger(trigger) {
+  openEmergencyDialog(trigger, Number(trigger.countdown_seconds || 0));
+  if (trigger.dispatched_event) {
+    renderEmergencyDispatchStatus(trigger.dispatched_event);
+  }
+}
+
+function showDispatchedEmergencyEvent(event) {
+  const dlg = document.getElementById("emergency-dialog");
+  if (!dlg.open) {
+    openEmergencyDialog(event, 0);
+  }
+  renderEmergencyDispatchStatus(event);
+}
+
+function openPatientEditDialog(p = null) {
+  document.getElementById("dlg-pid").value = p ? p.patient_id : "";
+  document.getElementById("dlg-alias").value = p ? p.display_alias || "" : "";
+  document.getElementById("dlg-age").value = p ? p.age_group || "unspecified" : "unspecified";
+  document.getElementById("dlg-sex").value = p ? p.sex || "unspecified" : "unspecified";
+  document.getElementById("dlg-emg-name").value = p ? p.emergency_contact_name || "" : "";
+  document.getElementById("dlg-emg-phone").value = p ? p.emergency_contact_phone || "" : "";
+  document.getElementById("dlg-clinician").value = p ? p.clinician_name || "" : "";
+  document.getElementById("dlg-notes").value = p ? p.notes || "" : "";
+  document.getElementById("patient-dialog").showModal();
 }
 
 function wireEvents() {
@@ -1733,24 +2961,165 @@ async function startBrowserWebBluetooth() {
 
   // Patient dialog
   const ptDlg = document.getElementById("patient-dialog");
-  document.getElementById("rt-new-patient-btn").addEventListener("click", () => ptDlg.showModal());
-  document.getElementById("pr-new-patient-btn").addEventListener("click", () => ptDlg.showModal());
+  document.getElementById("rt-new-patient-btn").addEventListener("click", () => openPatientEditDialog(null));
+  document.getElementById("pr-new-patient-btn").addEventListener("click", () => openPatientEditDialog(null));
   document.getElementById("patient-dialog-close").addEventListener("click", () => ptDlg.close());
   document.getElementById("patient-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const pid = document.getElementById("dlg-pid").value;
     await apiJson("/api/patients", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        patient_id: document.getElementById("dlg-pid").value,
+        patient_id: pid,
         display_alias: document.getElementById("dlg-alias").value,
         age_group: document.getElementById("dlg-age").value,
+        sex: document.getElementById("dlg-sex").value,
+        emergency_contact_name: document.getElementById("dlg-emg-name").value,
+        emergency_contact_phone: document.getElementById("dlg-emg-phone").value,
+        clinician_name: document.getElementById("dlg-clinician").value,
         notes: document.getElementById("dlg-notes").value,
       }),
     });
+    state.selectedPatientId = pid.trim();
     ptDlg.close();
     refreshPatientsDropdown();
     if (state.activeView === "records") refreshRecordsView();
+  });
+
+  // Patient Records trends, report & print controls
+  document.getElementById("pr-patient-select").addEventListener("change", (e) => {
+    loadPatientReport(e.target.value);
+  });
+  document.getElementById("pr-generate-report-btn").addEventListener("click", () => {
+    const pid = document.getElementById("pr-patient-select").value;
+    if (!pid) return alert("Register or select a patient first.");
+    loadPatientReport(pid);
+  });
+  document.getElementById("pr-filter-by-patient").addEventListener("change", refreshRecordsView);
+  document.getElementById("pr-print-report-btn").addEventListener("click", () => window.print());
+  document.getElementById("pr-download-html-btn").addEventListener("click", downloadMedicalHtmlReport);
+  document.getElementById("pr-download-json-btn").addEventListener("click", () => {
+    const payload = state.currentSessionReport || state.currentPatientReport;
+    if (!payload) return;
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${payload.report_id || "patient-report"}.json`;
+    a.click();
+  });
+  document.getElementById("pr-refresh-emg-btn").addEventListener("click", async () => {
+    const fresh = await apiJson("/api/emergency/logs?limit=25");
+    renderEmergencyLogsTable(fresh.logs || []);
+  });
+  document.getElementById("pr-emg-setup-btn").addEventListener("click", () => {
+    switchView("settings");
+    document.getElementById("emergency-settings-card")?.scrollIntoView({ behavior: "smooth" });
+  });
+
+  // Emergency SOS, Test Alert, Countdown & Settings controls
+  const triggerSosManual = () => {
+    const pid = document.getElementById("rt-patient-select")?.value || state.selectedPatientId || "UNASSIGNED";
+    const hrTxt = document.getElementById("rt-hr")?.textContent || "";
+    const hrNum = parseFloat(hrTxt) || null;
+    openEmergencyDialog(
+      {
+        patient_id: pid,
+        trigger_type: "manual_heart_attack_sos",
+        reason: "Manual Heart Attack / Chest Pain Emergency SOS triggered by user",
+        hr_bpm: hrNum,
+        predicted_class: "manual_sos",
+      },
+      0
+    );
+  };
+  document.getElementById("global-sos-btn").addEventListener("click", triggerSosManual);
+  document.getElementById("rt-sos-btn").addEventListener("click", triggerSosManual);
+  document.getElementById("rt-test-emg-btn").addEventListener("click", () => {
+    const pid = document.getElementById("rt-patient-select")?.value || state.selectedPatientId || "TEST-PATIENT";
+    openEmergencyDialog(
+      {
+        patient_id: pid,
+        trigger_type: "test_alert",
+        reason: "Simulated Emergency Alert Drill (Ventricular Tachycardia / Critical HR Test)",
+        hr_bpm: 162,
+        predicted_class: "ventricular_tachycardia",
+        is_test: true,
+      },
+      0
+    );
+  });
+  document.getElementById("emg-test-dispatch-btn").addEventListener("click", async () => {
+    const res = await apiJson("/api/emergency/test", { method: "POST" });
+    showDispatchedEmergencyEvent(res.event);
+  });
+  document.getElementById("emg-dispatch-now-btn").addEventListener("click", () => {
+    const isTest = Boolean(state.activeEmergencyContext?.is_test);
+    dispatchEmergencyNow(isTest);
+  });
+  document.getElementById("emg-mute-btn").addEventListener("click", () => {
+    state.emergencySirenMuted = !state.emergencySirenMuted;
+    if (state.emergencySirenMuted) {
+      stopEmergencySiren();
+      document.getElementById("emg-mute-btn").textContent = "Unmute Siren";
+    } else {
+      startEmergencySiren();
+      document.getElementById("emg-mute-btn").textContent = "Mute Siren";
+    }
+  });
+  document.getElementById("emg-cancel-countdown-btn").addEventListener("click", () => {
+    if (state.emergencyCountdownTimer) {
+      clearInterval(state.emergencyCountdownTimer);
+      state.emergencyCountdownTimer = null;
+    }
+    stopEmergencySiren();
+    document.getElementById("emergency-dialog").close();
+    announce("Auto-dispatch cancelled.");
+  });
+  document.getElementById("emg-ack-close-btn").addEventListener("click", async () => {
+    if (state.emergencyCountdownTimer) {
+      clearInterval(state.emergencyCountdownTimer);
+      state.emergencyCountdownTimer = null;
+    }
+    stopEmergencySiren();
+    if (state.activeEmergencyAlertId) {
+      try {
+        await apiJson(`/api/emergency/${encodeURIComponent(state.activeEmergencyAlertId)}/acknowledge`, { method: "POST" });
+      } catch {}
+      state.activeEmergencyAlertId = null;
+    }
+    document.getElementById("emergency-dialog").close();
+  });
+
+  document.getElementById("emergency-config-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      emergency_services_number: document.getElementById("emg-cfg-ems").value,
+      primary_contact_name: document.getElementById("emg-cfg-cname").value,
+      primary_contact_phone: document.getElementById("emg-cfg-cphone").value,
+      secondary_contact_phone: document.getElementById("emg-cfg-sphone").value,
+      countdown_seconds: Number(document.getElementById("emg-cfg-countdown").value || 10),
+      cooldown_seconds: Number(document.getElementById("emg-cfg-cooldown").value || 60),
+      webhook_url: document.getElementById("emg-cfg-webhook").value,
+      twilio_account_sid: document.getElementById("emg-cfg-tw-sid").value,
+      twilio_from_number: document.getElementById("emg-cfg-tw-from").value,
+      twilio_enable_voice_call: document.getElementById("emg-cfg-tw-call").checked,
+      twilio_enable_sms: document.getElementById("emg-cfg-tw-sms").checked,
+      enabled: document.getElementById("emg-cfg-enabled").checked,
+      auto_trigger_on_critical: document.getElementById("emg-cfg-auto").checked,
+      enable_audio_siren: document.getElementById("emg-cfg-siren").checked,
+      enable_browser_notification: document.getElementById("emg-cfg-notif").checked,
+    };
+    const tok = document.getElementById("emg-cfg-tw-tok").value;
+    if (tok) payload.twilio_auth_token = tok;
+    const saved = await apiJson("/api/emergency/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    populateEmergencyConfigForm(saved);
+    announce("Emergency alert configuration saved.");
+    alert("Emergency alert & call configuration saved.");
   });
 
   // Recording viewer dialog
@@ -1820,5 +3189,6 @@ window.addEventListener("DOMContentLoaded", () => {
   wireEvents();
   refreshHealthAndHeader();
   refreshOverview();
+  apiJson("/api/emergency/config").then(populateEmergencyConfigForm).catch(() => {});
   connectWebSocket();
 });

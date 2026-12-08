@@ -55,6 +55,11 @@ class PatientManager:
         age_group: str = "unspecified",
         consent_status: str = "research_consent_confirmed",
         notes: str = "",
+        sex: str = "unspecified",
+        emergency_contact_name: str = "",
+        emergency_contact_phone: str = "",
+        emergency_contact_relation: str = "",
+        clinician_name: str = "",
     ) -> Dict[str, Any]:
         pid = patient_id.strip()
         if not pid:
@@ -64,10 +69,27 @@ class PatientManager:
         now = datetime.now(timezone.utc).isoformat()
         existing = next((r for r in rows if r.get("patient_id") == pid), None)
         if existing is not None:
-            existing["display_alias"] = display_alias.strip() or existing["display_alias"]
-            existing["age_group"] = age_group.strip() or existing["age_group"]
-            existing["consent_status"] = consent_status.strip() or existing["consent_status"]
+            existing["display_alias"] = display_alias.strip() or existing.get("display_alias", pid)
+            existing["age_group"] = age_group.strip() or existing.get("age_group", "unspecified")
+            existing["consent_status"] = consent_status.strip() or existing.get("consent_status", "research_consent_confirmed")
             existing["notes"] = notes.strip()
+            existing["sex"] = sex.strip() or existing.get("sex", "unspecified")
+            if emergency_contact_name.strip():
+                existing["emergency_contact_name"] = emergency_contact_name.strip()
+            else:
+                existing.setdefault("emergency_contact_name", "")
+            if emergency_contact_phone.strip():
+                existing["emergency_contact_phone"] = emergency_contact_phone.strip()
+            else:
+                existing.setdefault("emergency_contact_phone", "")
+            if emergency_contact_relation.strip():
+                existing["emergency_contact_relation"] = emergency_contact_relation.strip()
+            else:
+                existing.setdefault("emergency_contact_relation", "")
+            if clinician_name.strip():
+                existing["clinician_name"] = clinician_name.strip()
+            else:
+                existing.setdefault("clinician_name", "")
             existing["updated_at"] = now
             self._write_all(rows)
             return existing
@@ -76,8 +98,13 @@ class PatientManager:
             "patient_id": pid,
             "display_alias": display_alias.strip() or pid,
             "age_group": age_group.strip() or "unspecified",
+            "sex": sex.strip() or "unspecified",
             "consent_status": consent_status.strip() or "research_consent_confirmed",
             "notes": notes.strip(),
+            "emergency_contact_name": emergency_contact_name.strip(),
+            "emergency_contact_phone": emergency_contact_phone.strip(),
+            "emergency_contact_relation": emergency_contact_relation.strip(),
+            "clinician_name": clinician_name.strip(),
             "created_at": now,
             "updated_at": now,
         }

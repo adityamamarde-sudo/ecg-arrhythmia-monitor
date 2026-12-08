@@ -21,10 +21,12 @@ from backend.beat_detection import BeatDetector
 from backend.ble_manager import BLEManager
 from backend.dataset_manager import DatasetManager
 from backend.ecg_stream import ECGStreamBuffer
+from backend.emergency_manager import EmergencyManager
 from backend.model_inference import ModelInferenceEngine
 from backend.pacemaker_simulator import PacemakerSimulator
 from backend.patient_manager import PatientManager
 from backend.recording_manager import RecordingManager
+from backend.report_manager import ReportManager
 from backend.serial_manager import SerialManager
 from backend.signal_processing import SignalProcessor
 from ml.config import (
@@ -94,8 +96,43 @@ class PatientCreateRequest(BaseModel):
     patient_id: str
     display_alias: str = ""
     age_group: str = "unspecified"
+    sex: str = "unspecified"
     consent_status: str = "research_consent_confirmed"
     notes: str = ""
+    emergency_contact_name: str = ""
+    emergency_contact_phone: str = ""
+    emergency_contact_relation: str = ""
+    clinician_name: str = ""
+
+
+class EmergencyConfigRequest(BaseModel):
+    enabled: Optional[bool] = None
+    auto_trigger_on_critical: Optional[bool] = None
+    countdown_seconds: Optional[int] = Field(default=None, ge=0, le=120)
+    cooldown_seconds: Optional[int] = Field(default=None, ge=5, le=600)
+    emergency_services_number: Optional[str] = None
+    primary_contact_name: Optional[str] = None
+    primary_contact_phone: Optional[str] = None
+    secondary_contact_phone: Optional[str] = None
+    webhook_url: Optional[str] = None
+    twilio_account_sid: Optional[str] = None
+    twilio_auth_token: Optional[str] = None
+    twilio_from_number: Optional[str] = None
+    twilio_enable_voice_call: Optional[bool] = None
+    twilio_enable_sms: Optional[bool] = None
+    enable_audio_siren: Optional[bool] = None
+    enable_browser_notification: Optional[bool] = None
+
+
+class EmergencyTriggerRequest(BaseModel):
+    patient_id: str = "UNASSIGNED"
+    trigger_type: str = "manual_heart_attack_sos"
+    reason: str = "Manual Heart Attack / Cardiac Emergency SOS activated"
+    hr_bpm: Optional[float] = None
+    predicted_class: Optional[str] = None
+    urgency_level: str = "emergency_warning"
+    symptoms: List[str] = Field(default_factory=list)
+    is_test: bool = False
 
 
 class RecordingStartRequest(BaseModel):
@@ -140,6 +177,15 @@ class RuntimeCoordinator:
         self.patient_manager = PatientManager()
         self.recording_manager = RecordingManager()
         self.alert_manager = AlertManager()
+        self.emergency_manager = EmergencyManager()
+        self.report_manager = ReportManager(
+            signal_processor=self.signal_processor,
+            beat_detector=self.beat_detector,
+            inference_engine=self.inference_engine,
+            patient_manager=self.patient_manager,
+            recording_manager=self.recording_manager,
+            emergency_manager=self.emergency_manager,
+        )
         self.pacemaker_sim = PacemakerSimulator()
 
         self.invert_polarity: bool = False
@@ -177,6 +223,7 @@ class RuntimeCoordinator:
 
         win_payload = self.stream_buffer.pop_ready_window()
         new_alert: Optional[Dict[str, Any]] = None
+        emergency_trigger: Optional[Dict[str, Any]] = None
 
         if win_payload is not None:
             def _infer_window():
@@ -230,6 +277,24 @@ class RuntimeCoordinator:
             if new_alert is not None and self.recording_state == "recording":
                 self.recorded_events.append(new_alert)
 
+            emergency_trigger = self.emergency_manager.evaluate_prediction_for_emergency(
+                pred,
+                patient_id=self.recording_patient_id,
+            )
+            if emergency_trigger is not None and emergency_trigger.get("countdown_seconds", 10) == 0:
+                pid_emg = self.recording_patient_id or "UNASSIGNED"
+                p_prof = self.patient_manager.get_patient(pid_emg)
+                dispatched = await self.emergency_manager.trigger_emergency(
+                    patient_id=pid_emg,
+                    trigger_type="auto_critical_rhythm",
+                    reason=emergency_trigger["reason"],
+                    hr_bpm=emergency_trigger.get("hr_bpm"),
+                    predicted_class=emergency_trigger.get("predicted_class"),
+                    urgency_level=emergency_trigger.get("urgency_level", "emergency_warning"),
+                    patient_profile=p_prof,
+                )
+                emergency_trigger["dispatched_event"] = dispatched
+
         if self.ws_clients:
             # Broadcast compact live telemetry frame
             tail_filtered = []
@@ -263,6 +328,7 @@ class RuntimeCoordinator:
                 "stream": self.stream_buffer.get_status(),
                 "prediction": self.latest_prediction if win_payload is not None else None,
                 "alert": new_alert,
+                "emergency_trigger": emergency_trigger,
             }
             dead: List[WebSocket] = []
             for ws in list(self.ws_clients):
@@ -751,9 +817,27 @@ def create_patient(req: PatientCreateRequest) -> Dict[str, Any]:
             age_group=req.age_group,
             consent_status=req.consent_status,
             notes=req.notes,
+            sex=req.sex,
+            emergency_contact_name=req.emergency_contact_name,
+            emergency_contact_phone=req.emergency_contact_phone,
+            emergency_contact_relation=req.emergency_contact_relation,
+            clinician_name=req.clinician_name,
         )
         return {"patient": patient}
     except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/patients/{patient_id}/report")
+def get_patient_report(patient_id: str, session_id: Optional[str] = None) -> Dict[str, Any]:
+    try:
+        return coordinator.report_manager.generate_patient_report(
+            patient_id=patient_id,
+            selected_session_id=session_id,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
@@ -768,6 +852,16 @@ def get_recording(session_id: str) -> Dict[str, Any]:
     if rec is None:
         raise HTTPException(status_code=404, detail="Recording session not found")
     return rec
+
+
+@app.get("/api/recordings/{session_id}/report")
+def get_recording_report(session_id: str, refresh: bool = False) -> Dict[str, Any]:
+    try:
+        return coordinator.report_manager.generate_session_report(session_id=session_id, force_refresh=refresh)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.delete("/api/recordings/{session_id}")
@@ -786,6 +880,91 @@ def get_alerts() -> Dict[str, Any]:
 @app.post("/api/alerts/clear")
 def clear_alerts() -> Dict[str, Any]:
     coordinator.alert_manager.clear()
+    return {"cleared": True}
+
+
+@app.get("/api/emergency/config")
+def get_emergency_config() -> Dict[str, Any]:
+    return coordinator.emergency_manager.get_config(mask_secrets=True)
+
+
+@app.post("/api/emergency/config")
+def update_emergency_config(req: EmergencyConfigRequest) -> Dict[str, Any]:
+    return coordinator.emergency_manager.update_config(req.model_dump())
+
+
+@app.get("/api/emergency/logs")
+def get_emergency_logs(patient_id: Optional[str] = None, limit: int = 50) -> Dict[str, Any]:
+    return {"logs": coordinator.emergency_manager.list_logs(patient_id=patient_id, limit=limit)}
+
+
+@app.post("/api/emergency/trigger")
+async def trigger_emergency_alert(req: EmergencyTriggerRequest) -> Dict[str, Any]:
+    pid = (req.patient_id or coordinator.recording_patient_id or "UNASSIGNED").strip()
+    patient_profile = coordinator.patient_manager.get_patient(pid)
+    event = await coordinator.emergency_manager.trigger_emergency(
+        patient_id=pid,
+        trigger_type=req.trigger_type,
+        reason=req.reason,
+        hr_bpm=req.hr_bpm or (coordinator.latest_hr_bpm if coordinator.latest_hr_bpm > 0 else None),
+        predicted_class=req.predicted_class or (
+            coordinator.latest_prediction.get("predicted_class") if coordinator.latest_prediction else None
+        ),
+        urgency_level=req.urgency_level,
+        symptoms=req.symptoms,
+        patient_profile=patient_profile,
+        is_test=req.is_test,
+    )
+    coordinator.alert_manager._alerts.appendleft({
+        "timestamp": event["timestamp_utc"],
+        "elapsed_sec": round(coordinator._elapsed_sec(), 2),
+        "severity": "emergency",
+        "category": "emergency_escalation",
+        "title": f"EMERGENCY ALERT ({'TEST' if req.is_test else req.trigger_type})",
+        "message": f"Patient {pid}: {req.reason}",
+        "predicted_class": event.get("predicted_class") or "emergency_sos",
+        "confidence": 1.0,
+        "sqi_score": 1.0,
+        "source": "emergency_dispatch",
+    })
+    if coordinator.ws_clients:
+        for ws in list(coordinator.ws_clients):
+            try:
+                await ws.send_json({"type": "emergency_alert", "event": event})
+            except Exception:
+                coordinator.ws_clients.discard(ws)
+    return {"event": event}
+
+
+@app.post("/api/emergency/test")
+async def test_emergency_alert() -> Dict[str, Any]:
+    pid = coordinator.recording_patient_id or "TEST-PATIENT"
+    patient_profile = coordinator.patient_manager.get_patient(pid)
+    event = await coordinator.emergency_manager.trigger_emergency(
+        patient_id=pid,
+        trigger_type="test_alert",
+        reason="Simulated Emergency Cardiac Alert Test (no real medical emergency)",
+        hr_bpm=coordinator.latest_hr_bpm if coordinator.latest_hr_bpm > 0 else 162.0,
+        predicted_class="ventricular_tachycardia",
+        urgency_level="emergency_warning",
+        symptoms=["Simulated test drill"],
+        patient_profile=patient_profile,
+        is_test=True,
+    )
+    return {"event": event}
+
+
+@app.post("/api/emergency/{alert_id}/acknowledge")
+def acknowledge_emergency_alert(alert_id: str) -> Dict[str, Any]:
+    updated = coordinator.emergency_manager.acknowledge_alert(alert_id)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Emergency alert not found")
+    return {"event": updated}
+
+
+@app.post("/api/emergency/logs/clear")
+def clear_emergency_logs() -> Dict[str, Any]:
+    coordinator.emergency_manager.clear_logs()
     return {"cleared": True}
 
 
