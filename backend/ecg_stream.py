@@ -48,23 +48,36 @@ class DecodedECGPacket:
 
 
 def decode_ble_packet(payload: bytes) -> DecodedECGPacket:
-    """Decode and validate a binary BLE ECG sample packet."""
+    """Decode and validate a binary BLE ECG sample packet.
+
+    Supports both the standard ``<IIBB`` header (seq_u32, ts_u32, flags, count)
+    and the compact ``<HIHBB`` header (seq_u16, ts_u32, fs_u16, count, flags).
+    """
     if len(payload) < PACKET_HEADER_SIZE:
         raise ValueError(f"Packet too short ({len(payload)} bytes < {PACKET_HEADER_SIZE})")
 
     seq_num, timestamp_ms, flags, sample_count = struct.unpack_from(PACKET_HEADER_FMT, payload, 0)
     expected_len = PACKET_HEADER_SIZE + sample_count * 2
+    is_legacy_v1 = False
     if sample_count == 0 or len(payload) != expected_len:
-        raise ValueError(
-            f"Corrupted packet payload length: got {len(payload)} bytes, expected {expected_len} "
-            f"for sample_count={sample_count}"
-        )
+        seq16, ts32, fs16, batch_size, lead_flags = struct.unpack_from("<HIHBB", payload, 0)
+        if batch_size > 0 and len(payload) == PACKET_HEADER_SIZE + batch_size * 2 and 50 <= fs16 <= 1000:
+            seq_num = seq16
+            timestamp_ms = ts32
+            flags = lead_flags | FLAG_ADC_12BIT
+            sample_count = batch_size
+            is_legacy_v1 = True
+        else:
+            raise ValueError(
+                f"Corrupted packet payload length: got {len(payload)} bytes, expected {expected_len} "
+                f"for sample_count={sample_count}"
+            )
 
     raw_vals = np.asarray(
         struct.unpack_from(f"<{sample_count}h", payload, PACKET_HEADER_SIZE),
         dtype=np.float64,
     )
-    is_adc = bool(flags & FLAG_ADC_12BIT)
+    is_adc = True if is_legacy_v1 else bool(flags & FLAG_ADC_12BIT)
     samples_mv = ad8232_adc_to_mv(raw_vals) if is_adc else (raw_vals / 1000.0)
 
     return DecodedECGPacket(
@@ -74,7 +87,7 @@ def decode_ble_packet(payload: bytes) -> DecodedECGPacket:
         lead_off_plus=bool(flags & FLAG_LEAD_OFF_PLUS),
         lead_off_minus=bool(flags & FLAG_LEAD_OFF_MINUS),
         is_adc_12bit=is_adc,
-        is_recorded_replay=bool(flags & FLAG_RECORDED_REPLAY),
+        is_recorded_replay=False if is_legacy_v1 else bool(flags & FLAG_RECORDED_REPLAY),
         samples_raw=raw_vals,
         samples_mv=samples_mv,
     )

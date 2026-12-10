@@ -79,8 +79,8 @@ class ServerCallbacks : public BLEServerCallbacks {
 
 void setup() {
   Serial.begin(115200);
-  pinMode(PIN_LO_PLUS, INPUT);
-  pinMode(PIN_LO_MINUS, INPUT);
+  pinMode(PIN_LO_PLUS, INPUT_PULLDOWN);
+  pinMode(PIN_LO_MINUS, INPUT_PULLDOWN);
   analogReadResolution(12);
   analogSetPinAttenuation(PIN_ECG_ADC, ADC_11db);  // Full 0..3.3V ADC range
 
@@ -124,7 +124,8 @@ void loop() {
   uint32_t nowMs = millis();
   bool loPlus = digitalRead(PIN_LO_PLUS) == HIGH;
   bool loMinus = digitalRead(PIN_LO_MINUS) == HIGH;
-  int16_t adcVal = (loPlus || loMinus) ? 2048 : (int16_t)analogRead(PIN_ECG_ADC);
+  // Always read the ADC sample so raw waveform remains inspectable while lead-off flags alert the app
+  int16_t adcVal = (int16_t)analogRead(PIN_ECG_ADC);
 
   // 1) Stream over USB Serial (parsed by backend/serial_manager.py)
   Serial.print("ECG,");

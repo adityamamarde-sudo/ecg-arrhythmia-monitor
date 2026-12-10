@@ -4,9 +4,14 @@ import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import time
 from typing import Any, Dict, List, Optional
+
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
 
 import numpy as np
 
@@ -84,6 +89,13 @@ class SerialConnectRequest(BaseModel):
 class SaveAD8232CaptureRequest(BaseModel):
     filename: Optional[str] = None
     ground_truth_label: Optional[str] = None
+
+
+class BrowserBatchRequest(BaseModel):
+    type: str = Field(default="browser_adc_batch", pattern="^(browser_adc_batch|browser_ble_packet)$")
+    samples_adc: Optional[List[float]] = None
+    lead_off: bool = False
+    bytes: Optional[List[int]] = None
 
 
 class BrowserStreamSessionRequest(BaseModel):
@@ -296,17 +308,26 @@ class RuntimeCoordinator:
                 emergency_trigger["dispatched_event"] = dispatched
 
         if self.ws_clients:
-            # Broadcast compact live telemetry frame
+            # Broadcast compact live telemetry frame + cleanly filtered rolling window
             tail_filtered = []
-            if len(self.stream_buffer.samples_mv) >= 32:
-                recent = list(self.stream_buffer.samples_mv)[-min(1250, len(self.stream_buffer.samples_mv)):]
-                proc = self.signal_processor.process_full_recording(
-                    recent,
-                    orig_fs=self.stream_buffer.orig_fs,
-                    invert_polarity=self.invert_polarity,
-                )
+            waveform_window: List[float] = []
+            buf_len = len(self.stream_buffer.samples_mv)
+            if buf_len >= 2:
+                recent = list(self.stream_buffer.samples_mv)[-min(1250, buf_len):]
+                if len(recent) >= 32:
+                    proc = self.signal_processor.process_full_recording(
+                        recent,
+                        orig_fs=self.stream_buffer.orig_fs,
+                        invert_polarity=self.invert_polarity,
+                    )
+                else:
+                    arr = np.asarray(recent, dtype=np.float64)
+                    if self.invert_polarity:
+                        arr = -arr
+                    proc = arr - np.median(arr)
+                waveform_window = [round(float(v), 5) for v in proc.tolist()]
                 take_f = min(len(tail_raw) if tail_raw else 25, proc.size)
-                tail_filtered = [round(float(v), 5) for v in proc[-take_f:].tolist()]
+                tail_filtered = waveform_window[-take_f:]
 
             msg = {
                 "type": "telemetry",
@@ -325,6 +346,7 @@ class RuntimeCoordinator:
                 "elapsed_sec": round(self._elapsed_sec(), 1),
                 "hr_bpm": self.latest_hr_bpm,
                 "samples_filtered": tail_filtered,
+                "waveform_window": waveform_window,
                 "stream": self.stream_buffer.get_status(),
                 "prediction": self.latest_prediction if win_payload is not None else None,
                 "alert": new_alert,
@@ -410,13 +432,18 @@ class RuntimeCoordinator:
     def get_realtime_state(self) -> Dict[str, Any]:
         recent_mv = list(self.stream_buffer.samples_mv)[-int(self.stream_buffer.orig_fs * 10):]
         filtered_recent: List[float] = []
-        if len(recent_mv) >= 16:
+        if len(recent_mv) >= 32:
             proc = self.signal_processor.process_full_recording(
                 recent_mv,
                 orig_fs=self.stream_buffer.orig_fs,
                 invert_polarity=self.invert_polarity,
             )
             filtered_recent = [round(float(v), 5) for v in proc.tolist()]
+        elif len(recent_mv) >= 2:
+            arr = np.asarray(recent_mv, dtype=np.float64)
+            if self.invert_polarity:
+                arr = -arr
+            filtered_recent = [round(float(v), 5) for v in (arr - np.median(arr)).tolist()]
 
         return {
             "recording_state": self.recording_state,
@@ -438,9 +465,14 @@ coordinator = RuntimeCoordinator()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    yield
-    coordinator.serial_manager.disconnect()
-    await coordinator.ble_manager.disconnect()
+    # Warm up deferred models in background after port binding so cloud health checks pass fast
+    loader_task = asyncio.create_task(asyncio.to_thread(coordinator.inference_engine.ensure_loaded))
+    try:
+        yield
+    finally:
+        loader_task.cancel()
+        coordinator.serial_manager.disconnect()
+        await coordinator.ble_manager.disconnect()
 
 
 app = FastAPI(
@@ -617,6 +649,27 @@ def get_ble_status() -> Dict[str, Any]:
     return coordinator.ble_manager.get_status()
 
 
+@app.post("/api/stream/browser-batch")
+async def ingest_browser_batch(req: BrowserBatchRequest) -> Dict[str, Any]:
+    """HTTP fallback for Browser Web Serial / Web Bluetooth batches when WebSocket is reconnecting."""
+    if req.type == "browser_adc_batch" and req.samples_adc:
+        adc_arr = np.asarray(req.samples_adc, dtype=np.float64)
+        mv_arr = ad8232_adc_to_mv(adc_arr)
+        coordinator.stream_buffer.ingest_samples(
+            samples_mv=mv_arr,
+            lead_off=bool(req.lead_off),
+            raw_adc=adc_arr,
+        )
+        await coordinator.on_stream_packet()
+    elif req.type == "browser_ble_packet" and req.bytes:
+        try:
+            coordinator.stream_buffer.ingest_packet(bytes(req.bytes))
+            await coordinator.on_stream_packet()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return coordinator.get_realtime_state()
+
+
 @app.post("/api/ble/scan")
 async def scan_ble_devices() -> Dict[str, Any]:
     try:
@@ -760,12 +813,36 @@ async def manage_browser_stream_session(req: BrowserStreamSessionRequest) -> Dic
         )
         coordinator.ble_manager.lead_config = "AD8232 Chest Single-Lead (RA/LA/LL)"
         coordinator.ble_manager.connected_at = datetime.now(timezone.utc).isoformat()
+        coordinator.latest_prediction = None
+        coordinator.latest_hr_bpm = 0.0
+        coordinator._last_pushed_total_samples = 0
     else:
         coordinator.ble_manager.connection_state = "disconnected"
         coordinator.ble_manager.source_mode = "none"
         coordinator.ble_manager.device_id = None
         coordinator.ble_manager.device_name = None
     return coordinator.ble_manager.get_status()
+
+
+@app.post("/api/stream/browser-batch")
+async def ingest_browser_batch(req: BrowserBatchRequest) -> Dict[str, Any]:
+    """HTTP fallback for Browser Web Serial / Web Bluetooth batches when WebSocket is reconnecting."""
+    if req.type == "browser_adc_batch" and req.samples_adc:
+        adc_arr = np.asarray(req.samples_adc, dtype=np.float64)
+        mv_arr = ad8232_adc_to_mv(adc_arr)
+        coordinator.stream_buffer.ingest_samples(
+            samples_mv=mv_arr,
+            lead_off=bool(req.lead_off),
+            raw_adc=adc_arr,
+        )
+        await coordinator.on_stream_packet()
+    elif req.type == "browser_ble_packet" and req.bytes:
+        try:
+            coordinator.stream_buffer.ingest_packet(bytes(req.bytes))
+            await coordinator.on_stream_packet()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return coordinator.get_realtime_state()
 
 
 @app.websocket("/ws/realtime")
@@ -795,8 +872,11 @@ async def websocket_realtime(ws: WebSocket) -> None:
             elif msg_type == "browser_ble_packet":
                 pkt_bytes = msg.get("bytes") or []
                 if pkt_bytes:
-                    coordinator.stream_buffer.ingest_packet(bytes(pkt_bytes))
-                    await coordinator.on_stream_packet()
+                    try:
+                        coordinator.stream_buffer.ingest_packet(bytes(pkt_bytes))
+                        await coordinator.on_stream_packet()
+                    except ValueError:
+                        pass
     except WebSocketDisconnect:
         coordinator.ws_clients.discard(ws)
     except Exception:

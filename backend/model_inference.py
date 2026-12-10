@@ -1,6 +1,8 @@
 """Offline-trained Stage 1 & Stage 2 model loader and explainable live inference engine."""
 
+import gc
 import json
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -33,6 +35,7 @@ class ModelInferenceEngine:
         self,
         stage1_dir: Path = STAGE1_MODEL_DIR,
         stage2_dir: Path = STAGE2_MODEL_DIR,
+        defer_load: Optional[bool] = None,
     ) -> None:
         self.stage1_dir = stage1_dir
         self.stage2_dir = stage2_dir
@@ -41,19 +44,21 @@ class ModelInferenceEngine:
         self.preprocessing_config: PreprocessingConfig = DEFAULT_PREPROCESSING
         self.metrics: Optional[Dict[str, Any]] = None
         self.model_card: Optional[Dict[str, Any]] = None
-        self.reload()
+        self._models_loaded: bool = False
+        if defer_load is None:
+            defer_load = os.getenv("ECG_DEFER_MODEL_LOAD", "0") == "1"
+        self._load_metadata()
+        if not defer_load:
+            self.reload()
 
-    def reload(self) -> bool:
-        """Load or reload saved Stage 1 & Stage 2 artifacts from disk."""
-        model_path = self.stage1_dir / "model.joblib"
-        if model_path.exists():
-            self.bundle = joblib.load(model_path)
-            self._set_single_thread_inference(self.bundle.get("estimator"))
-            cfg_dict = self.bundle.get("preprocessing", {})
+    def _load_metadata(self) -> None:
+        """Load lightweight preprocessing config, metrics, and model card without unpickling forests."""
+        preproc_path = self.stage1_dir / "preprocessing_config.json"
+        if preproc_path.exists():
+            cfg_dict = json.loads(preproc_path.read_text(encoding="utf-8"))
             valid_fields = {k: v for k, v in cfg_dict.items() if k in PreprocessingConfig.__dataclass_fields__}
             self.preprocessing_config = PreprocessingConfig(**valid_fields)
         else:
-            self.bundle = None
             self.preprocessing_config = DEFAULT_PREPROCESSING
 
         metrics_path = self.stage1_dir / "metrics.json"
@@ -62,16 +67,39 @@ class ModelInferenceEngine:
         card_path = self.stage1_dir / "model_card.json"
         self.model_card = json.loads(card_path.read_text(encoding="utf-8")) if card_path.exists() else None
 
-        raw_heads = load_stage2_heads(self.stage2_dir)
+    def ensure_loaded(self) -> bool:
+        """Load Stage 1 & Stage 2 bundles on demand if deferred at import time."""
+        if not self._models_loaded:
+            return self.reload()
+        return self.bundle is not None
+
+    def reload(self) -> bool:
+        """Load or reload saved Stage 1 & Stage 2 artifacts from disk."""
+        self._load_metadata()
+        model_path = self.stage1_dir / "model.joblib"
+        if model_path.exists():
+            self.bundle = joblib.load(model_path)
+            self._set_single_thread_inference(self.bundle.get("estimator"))
+            cfg_dict = self.bundle.get("preprocessing", {})
+            valid_fields = {k: v for k, v in cfg_dict.items() if k in PreprocessingConfig.__dataclass_fields__}
+            if valid_fields:
+                self.preprocessing_config = PreprocessingConfig(**valid_fields)
+        else:
+            self.bundle = None
+
         self.stage2_heads = {}
-        for target_name, head in raw_heads.items():
-            metrics_file = self.stage2_dir / target_name / "metrics.json"
-            if metrics_file.exists():
-                m = json.loads(metrics_file.read_text(encoding="utf-8"))
-                per_cls = m.get("test_evaluation", {}).get("per_class", {}).get(target_name, {})
-                if float(per_cls.get("f1_score", 0.0)) > 0.0 and int(per_cls.get("support", 0)) > 0:
-                    self._set_single_thread_inference(head.get("estimator"))
-                    self.stage2_heads[target_name] = head
+        if os.getenv("ECG_SKIP_STAGE2", "0") != "1":
+            raw_heads = load_stage2_heads(self.stage2_dir)
+            for target_name, head in raw_heads.items():
+                metrics_file = self.stage2_dir / target_name / "metrics.json"
+                if metrics_file.exists():
+                    m = json.loads(metrics_file.read_text(encoding="utf-8"))
+                    per_cls = m.get("test_evaluation", {}).get("per_class", {}).get(target_name, {})
+                    if float(per_cls.get("f1_score", 0.0)) > 0.0 and int(per_cls.get("support", 0)) > 0:
+                        self._set_single_thread_inference(head.get("estimator"))
+                        self.stage2_heads[target_name] = head
+        self._models_loaded = True
+        gc.collect()
         return self.bundle is not None
 
     @staticmethod
@@ -94,13 +122,15 @@ class ModelInferenceEngine:
 
     @property
     def is_loaded(self) -> bool:
-        return self.bundle is not None
+        return self.bundle is not None or (self.stage1_dir / "model.joblib").exists()
 
     @property
     def model_version(self) -> str:
-        if self.bundle is None:
-            return "untrained"
-        return str(self.bundle.get("model_version", "stage1_v1"))
+        if self.bundle is not None:
+            return str(self.bundle.get("model_version", "stage1_v1"))
+        if self.metrics:
+            return str(self.metrics.get("model_version", "stage1_v1"))
+        return "untrained"
 
     def predict_window(
         self,
@@ -154,6 +184,8 @@ class ModelInferenceEngine:
                 ],
             }
 
+        if not self._models_loaded:
+            self.ensure_loaded()
         if not self.is_loaded or self.bundle is None:
             guidance = build_educational_guidance(predicted_class="uncertain", sqi_acceptable=sqi.is_acceptable)
             return {

@@ -26,6 +26,11 @@ const state = {
   activeEmergencyContext: null,
   activeEmergencyAlertId: null,
   patientsCache: [],
+  localPreviewRaw: [],
+  browserSamplesCount: 0,
+  lastServerWaveformAt: 0,
+  batchQueue: [],
+  batchSending: false,
 };
 
 function escHtml(v) {
@@ -127,6 +132,10 @@ function switchView(viewId) {
     refreshPatientsDropdown();
     loadDatasetCatalog();
     refreshSerialPorts();
+    drawEcgCanvas("rt-ecg-canvas", state.liveBuffer, {
+      rPeaks: state.liveRPeaks || [],
+      abnormalBeats: state.liveAbnormalBeats || [],
+    });
     refreshRealtimeSnapshot();
   }
   if (viewId === "records") refreshRecordsView();
@@ -873,13 +882,17 @@ function updateRealtimeUI(msg) {
     meta.textContent = `Confidence: ${(p.confidence * 100).toFixed(1)}% · SQI: ${(p.sqi.score * 100).toFixed(0)}%${s2} · ${p.reason}`;
     box.appendChild(title);
     box.appendChild(meta);
-    if (p.r_peaks_in_window && state.liveBuffer.length >= 1250) {
-      state.liveRPeaks = p.r_peaks_in_window.map((idx) => state.liveBuffer.length - 1250 + idx);
+    if (p.r_peaks_in_window && state.liveBuffer.length > 0) {
+      const offset = Math.max(0, state.liveBuffer.length - 1250);
+      state.liveRPeaks = p.r_peaks_in_window.map((idx) => offset + idx).filter((idx) => idx < state.liveBuffer.length);
     }
     if (p.measurements) {
       renderMeasuredFeaturesTable("rt-meas-body", p.measurements);
-      if (p.measurements.abnormal_beat_indices && state.liveBuffer.length >= 1250) {
-        state.liveAbnormalBeats = p.measurements.abnormal_beat_indices.map((idx) => state.liveBuffer.length - 1250 + idx);
+      if (p.measurements.abnormal_beat_indices && state.liveBuffer.length > 0) {
+        const offset = Math.max(0, state.liveBuffer.length - 1250);
+        state.liveAbnormalBeats = p.measurements.abnormal_beat_indices
+          .map((idx) => offset + idx)
+          .filter((idx) => idx < state.liveBuffer.length);
       } else {
         state.liveAbnormalBeats = [];
       }
@@ -906,7 +919,22 @@ function updateRealtimeUI(msg) {
     );
   }
 
-  if (msg.samples_filtered && msg.samples_filtered.length) {
+  if (msg.waveform_window && msg.waveform_window.length > 1) {
+    state.lastServerWaveformAt = Date.now();
+    state.liveBuffer = msg.waveform_window.slice(-1250);
+    if (state.activeView === "realtime") {
+      drawEcgCanvas("rt-ecg-canvas", state.liveBuffer, {
+        rPeaks: state.liveRPeaks || [],
+        abnormalBeats: state.liveAbnormalBeats || [],
+      });
+    } else if (state.activeView === "overview") {
+      drawEcgCanvas("ov-ecg-canvas", state.liveBuffer, {
+        rPeaks: state.liveRPeaks || [],
+        abnormalBeats: state.liveAbnormalBeats || [],
+      });
+    }
+  } else if (msg.samples_filtered && msg.samples_filtered.length) {
+    state.lastServerWaveformAt = Date.now();
     const shift = msg.samples_filtered.length;
     state.liveBuffer.push(...msg.samples_filtered);
     if (state.liveRPeaks) {
@@ -2685,7 +2713,122 @@ function parseSerialEcgLineJs(line) {
     const adc = Number(parts[0]);
     return Number.isFinite(adc) ? { adc, lo: false } : null;
   }
+  if (parts.length === 2) {
+    const v0 = Number(parts[0]);
+    const v1 = Number(parts[1]);
+    if (!Number.isFinite(v0) || !Number.isFinite(v1)) return null;
+    if (v0 > 4095.0 || (v1 > 1.0 && v0 >= 0.0)) return { adc: v1, lo: false };
+    return { adc: v0, lo: v1 !== 0 };
+  }
+  if (parts.length >= 3) {
+    const v0 = Number(parts[0]);
+    const v1 = Number(parts[1]);
+    const v2 = Number(parts[2]);
+    if (!Number.isFinite(v0) || !Number.isFinite(v1)) return null;
+    if (v0 > 4095.0) {
+      const lo3 = (Number.isFinite(v2) && v2 !== 0) || (parts.length > 3 && Number(parts[3]) !== 0);
+      return { adc: v1, lo: lo3 };
+    }
+    return { adc: v0, lo: (Number.isFinite(v1) && v1 !== 0) || (Number.isFinite(v2) && v2 !== 0) };
+  }
   return null;
+}
+
+function adcToPreviewMv(adc) {
+  return (((adc / 4095.0) * 3.3) - 1.65) / 1.1;
+}
+
+function pushLocalPreviewSamples(mvSamples, leadOff) {
+  if (!mvSamples || !mvSamples.length) return;
+  state.browserSamplesCount += mvSamples.length;
+  state.localPreviewRaw.push(...mvSamples);
+  if (state.localPreviewRaw.length > 1250) {
+    state.localPreviewRaw = state.localPreviewRaw.slice(-1250);
+  }
+  const leadEl = document.getElementById("rt-lead-status");
+  if (leadEl) leadEl.textContent = leadOff ? "LEAD OFF" : "OK";
+  setBadge(document.getElementById("global-ble-badge"), "Stream: Browser USB/BLE", "ok");
+
+  // Always draw smoothed local preview only before the server filtered stream takes over
+  if (Date.now() - state.lastServerWaveformAt > 1500 && state.localPreviewRaw.length >= 2) {
+    const arr = state.localPreviewRaw;
+    let sum = 0;
+    for (let i = 0; i < arr.length; i += 1) sum += arr[i];
+    const mean = sum / arr.length;
+    const centered = arr.map((v) => v - mean);
+    // Light 5-tap smoothing so initial pre-server preview does not flash raw 50 Hz buzz
+    state.liveBuffer = centered.map((v, idx) => {
+      let acc = 0;
+      let cnt = 0;
+      for (let k = Math.max(0, idx - 2); k <= Math.min(centered.length - 1, idx + 2); k += 1) {
+        acc += centered[k];
+        cnt += 1;
+      }
+      return acc / cnt;
+    });
+    if (state.activeView === "realtime") {
+      drawEcgCanvas("rt-ecg-canvas", state.liveBuffer, {
+        rPeaks: state.liveRPeaks || [],
+        abnormalBeats: state.liveAbnormalBeats || [],
+      });
+    } else if (state.activeView === "overview") {
+      drawEcgCanvas("ov-ecg-canvas", state.liveBuffer, {
+        rPeaks: state.liveRPeaks || [],
+        abnormalBeats: state.liveAbnormalBeats || [],
+      });
+    }
+    const predBox = document.getElementById("rt-pred-bar");
+    if (predBox && !state.lastServerWaveformAt) {
+      predBox.innerHTML = `<p class="muted">Receiving live ESP32 stream (${state.browserSamplesCount} samples)... filtering &amp; collecting 5.0 s window for PQRST &amp; classification.</p>`;
+    }
+  }
+}
+
+function queueBrowserStreamBatch(payload) {
+  if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+    state.ws.send(JSON.stringify(payload));
+    return;
+  }
+  // Keep only latest 4 pending batches so HTTP fallback never falls behind on slow networks
+  if (state.batchQueue.length >= 4) state.batchQueue.shift();
+  state.batchQueue.push(payload);
+  flushBrowserBatchQueue();
+}
+
+async function flushBrowserBatchQueue() {
+  if (state.batchSending || !state.batchQueue.length) return;
+  state.batchSending = true;
+  try {
+    while (state.batchQueue.length) {
+      const payload = state.batchQueue.shift();
+      const rt = await apiJson("/api/stream/browser-batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (rt) {
+        if (rt.recent_waveform_filtered && rt.recent_waveform_filtered.length > 1) {
+          state.lastServerWaveformAt = Date.now();
+          state.liveBuffer = rt.recent_waveform_filtered.slice(-1250);
+        }
+        updateRealtimeUI({
+          connection_state: rt.ble?.connection_state || "connected_browser",
+          source_mode: rt.ble?.source_mode || "browser_web_serial",
+          recording_state: rt.recording_state,
+          elapsed_sec: rt.elapsed_sec,
+          hr_bpm: rt.hr_bpm,
+          stream: rt.ble?.stream,
+          prediction: rt.latest_prediction,
+          alerts: rt.alerts,
+          waveform_window: rt.recent_waveform_filtered,
+        });
+      }
+    }
+  } catch {
+    // keep local preview active even if server batch request fails
+  } finally {
+    state.batchSending = false;
+  }
 }
 
 async function stopBrowserStreams() {
@@ -2718,16 +2861,23 @@ async function startBrowserWebSerial() {
   try {
     const port = await navigator.serial.requestPort();
     await port.open({ baudRate });
+    try { await port.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch {}
     state.webSerialPort = port;
     state.webSerialActive = true;
     state.liveBuffer = [];
+    state.localPreviewRaw = [];
+    state.browserSamplesCount = 0;
+    state.lastServerWaveformAt = 0;
+    state.batchQueue = [];
     state.liveRPeaks = [];
 
-    await apiJson("/api/stream/browser-session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "start", mode: "browser_web_serial", sampling_rate_hz: 250 }),
-    });
+    try {
+      await apiJson("/api/stream/browser-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "start", mode: "browser_web_serial", sampling_rate_hz: 250 }),
+      });
+    } catch {}
     refreshOverview();
     announce("Connected via Browser Web Serial.");
 
@@ -2743,7 +2893,7 @@ async function startBrowserWebSerial() {
       const { value, done } = await reader.read();
       if (done) break;
       buf += value;
-      const lines = buf.split(/\r?\n/);
+      const lines = buf.split(/\r\n|\n|\r/);
       buf = lines.pop() || "";
       for (const ln of lines) {
         const parsed = parseSerialEcgLineJs(ln);
@@ -2751,9 +2901,8 @@ async function startBrowserWebSerial() {
         batch.push(parsed.adc);
         batchLo = batchLo || parsed.lo;
         if (batch.length >= 25) {
-          if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-            state.ws.send(JSON.stringify({ type: "browser_adc_batch", samples_adc: batch, lead_off: batchLo }));
-          }
+          pushLocalPreviewSamples(batch.map(adcToPreviewMv), batchLo);
+          queueBrowserStreamBatch({ type: "browser_adc_batch", samples_adc: batch, lead_off: batchLo });
           batch = [];
           batchLo = false;
         }
@@ -2782,6 +2931,10 @@ async function startBrowserWebBluetooth() {
     });
     state.webBleDevice = dev;
     state.liveBuffer = [];
+    state.localPreviewRaw = [];
+    state.browserSamplesCount = 0;
+    state.lastServerWaveformAt = 0;
+    state.batchQueue = [];
     state.liveRPeaks = [];
 
     const server = await dev.gatt.connect();
@@ -2789,19 +2942,38 @@ async function startBrowserWebBluetooth() {
     const ch = await svc.getCharacteristic(ECG_CHAR);
     state.webBleChar = ch;
 
-    await apiJson("/api/stream/browser-session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "start", mode: "browser_web_ble", sampling_rate_hz: 250 }),
-    });
+    try {
+      await apiJson("/api/stream/browser-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "start", mode: "browser_web_ble", sampling_rate_hz: 250 }),
+      });
+    } catch {}
     refreshOverview();
 
     ch.addEventListener("characteristicvaluechanged", (ev) => {
       const dv = ev.target.value;
       const arr = Array.from(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength));
-      if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-        state.ws.send(JSON.stringify({ type: "browser_ble_packet", bytes: arr }));
+      if (dv.byteLength >= 12) {
+        const countV2 = dv.getUint8(9);
+        const countV1 = dv.getUint8(8);
+        const fsV1 = dv.getUint16(6, true);
+        let count = countV2;
+        let isAdc = (dv.getUint8(8) & 0x04) !== 0;
+        let lo = (dv.getUint8(8) & 0x03) !== 0;
+        if (dv.byteLength !== 10 + countV2 * 2 && dv.byteLength === 10 + countV1 * 2 && fsV1 >= 50 && fsV1 <= 1000) {
+          count = countV1;
+          isAdc = true;
+          lo = (dv.getUint8(9) & 0x03) !== 0;
+        }
+        const previewMv = [];
+        for (let i = 0; i < count && (10 + i * 2 + 1) < dv.byteLength; i += 1) {
+          const val = dv.getInt16(10 + i * 2, true);
+          previewMv.push(isAdc ? adcToPreviewMv(val) : (val / 1000.0));
+        }
+        pushLocalPreviewSamples(previewMv, lo);
       }
+      queueBrowserStreamBatch({ type: "browser_ble_packet", bytes: arr });
     });
     await ch.startNotifications();
     announce("Connected via Browser Web Bluetooth.");
@@ -3191,4 +3363,9 @@ window.addEventListener("DOMContentLoaded", () => {
   refreshOverview();
   apiJson("/api/emergency/config").then(populateEmergencyConfigForm).catch(() => {});
   connectWebSocket();
+  setInterval(() => {
+    if (state.activeView === "realtime" && (!state.ws || state.ws.readyState !== WebSocket.OPEN)) {
+      refreshRealtimeSnapshot();
+    }
+  }, 1000);
 });

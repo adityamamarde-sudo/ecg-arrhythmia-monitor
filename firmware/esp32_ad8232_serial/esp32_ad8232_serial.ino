@@ -27,8 +27,8 @@ uint32_t lastSampleMicros = 0;
 
 void setup() {
   Serial.begin(115200);
-  pinMode(PIN_LO_PLUS, INPUT);
-  pinMode(PIN_LO_MINUS, INPUT);
+  pinMode(PIN_LO_PLUS, INPUT_PULLDOWN);
+  pinMode(PIN_LO_MINUS, INPUT_PULLDOWN);
   analogReadResolution(12);
   analogSetPinAttenuation(PIN_ECG_ADC, ADC_11db);
 
@@ -45,7 +45,8 @@ void loop() {
 
   bool loPlus = digitalRead(PIN_LO_PLUS) == HIGH;
   bool loMinus = digitalRead(PIN_LO_MINUS) == HIGH;
-  int16_t adcVal = (loPlus || loMinus) ? 2048 : (int16_t)analogRead(PIN_ECG_ADC);
+  // Always read the ADC sample so raw waveform remains visible while lead-off flags alert the app
+  int16_t adcVal = (int16_t)analogRead(PIN_ECG_ADC);
 
   Serial.print("ECG,");
   Serial.print(millis());
