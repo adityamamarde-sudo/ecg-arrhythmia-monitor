@@ -160,14 +160,19 @@ def classify_window_with_uncertainty(
     sqi_reasons: List[str],
     config: PreprocessingConfig,
 ) -> Dict[str, Any]:
-    """Run Stage 1 model inference with SQI, confidence, margin, and entropy uncertainty gating."""
+    """Run Stage 1 model inference with SQI, motion-artifact, and rhythm-certainty gating."""
     if not sqi_acceptable:
         return {
-            "predicted_class": "noisy_signal" if sqi_score < 0.25 else UNCERTAIN_LABEL,
-            "raw_top_class": None,
-            "confidence": 0.0,
-            "is_uncertain": True,
-            "reason": "; ".join(sqi_reasons) if sqi_reasons else "Low signal quality",
+            "predicted_class": "noisy_signal",
+            "raw_top_class": "noisy_signal",
+            "confidence": round(max(0.0, 1.0 - sqi_score), 4),
+            "is_uncertain": False,
+            "motion_artifact_detected": True,
+            "reason": (
+                "Motion / signal artifact detected ("
+                + ("; ".join(sqi_reasons) if sqi_reasons else f"SQI {sqi_score:.2f} below threshold")
+                + ")"
+            ),
             "probabilities": {},
         }
 
@@ -176,6 +181,7 @@ def classify_window_with_uncertainty(
     est = bundle["estimator"]
     classes = list(bundle["classes"])
     probs = est.predict_proba(X)[0]
+    prob_map = {cls: float(p) for cls, p in zip(classes, probs)}
     order = np.argsort(probs)[::-1]
     top_idx = int(order[0])
     top_class = classes[top_idx]
@@ -186,26 +192,70 @@ def classify_window_with_uncertainty(
     p_clip = np.clip(probs, 1e-12, 1.0)
     norm_entropy = float(-np.sum(p_clip * np.log(p_clip)) / max(np.log(len(classes)), 1.0))
 
+    p_noisy = prob_map.get("noisy_signal", 0.0)
+    p_normal = prob_map.get("normal_rhythm", 0.0)
+    max_arrhythmia_prob = max(
+        (p for c, p in prob_map.items() if c not in ("normal_rhythm", "noisy_signal")),
+        default=0.0,
+    )
+    clean_mass = max(1.0 - p_noisy, 1e-6)
+    normal_cond = p_normal / clean_mass
+    normal_margin_vs_arr = p_normal - max_arrhythmia_prob
+
     uncertain = (
         top_prob < config.confidence_threshold
         or margin < config.confidence_margin_threshold
         or norm_entropy > config.max_normalized_entropy
     )
 
+    predicted_class = UNCERTAIN_LABEL if uncertain else top_class
+    motion_artifact_detected = False
     reason = "Confident supported Stage 1 pattern"
-    if uncertain:
-        reason = (
-            f"Low certainty (p={top_prob:.2f}, margin={margin:.2f}, entropy={norm_entropy:.2f}) — "
-            "routed to clinical review"
-        )
+
+    if not uncertain:
+        if top_class == "noisy_signal":
+            motion_artifact_detected = True
+            reason = f"Motion / signal artifact detected (p={top_prob:.2f})"
+    else:
+        # 1) Normal sinus rhythm masked only by mild motion/contact artifact probability
+        if (
+            top_class == "normal_rhythm"
+            and p_noisy >= 0.15
+            and p_normal >= 0.38
+            and normal_cond >= 0.60
+            and normal_margin_vs_arr >= 0.20
+        ):
+            predicted_class = "normal_rhythm"
+            uncertain = False
+            motion_artifact_detected = True
+            reason = (
+                f"Pattern consistent with normal sinus rhythm with motion/baseline artifact "
+                f"(normal p={p_normal:.2f}, artifact p={p_noisy:.2f}, rhythm share={normal_cond:.0%})"
+            )
+        # 2) Motion/noise-dominated window where no arrhythmia dominates
+        elif top_class == "noisy_signal" or (
+            p_noisy >= 0.24 and top_prob < 0.38 and max_arrhythmia_prob < 0.25
+        ):
+            predicted_class = "noisy_signal"
+            uncertain = False
+            motion_artifact_detected = True
+            reason = (
+                f"Motion / electrode artifact detected (artifact p={p_noisy:.2f}, top p={top_prob:.2f})"
+            )
+        else:
+            reason = (
+                f"Low certainty (p={top_prob:.2f}, margin={margin:.2f}, entropy={norm_entropy:.2f}) — "
+                "routed to clinical review"
+            )
 
     return {
-        "predicted_class": UNCERTAIN_LABEL if uncertain else top_class,
+        "predicted_class": predicted_class,
         "raw_top_class": top_class,
         "confidence": round(top_prob, 4),
         "margin": round(margin, 4),
         "normalized_entropy": round(norm_entropy, 4),
         "is_uncertain": uncertain,
+        "motion_artifact_detected": motion_artifact_detected,
         "reason": reason,
         "hr_bpm": round(feats["hr_bpm"], 1),
         "probabilities": {cls: round(float(p), 4) for cls, p in zip(classes, probs)},

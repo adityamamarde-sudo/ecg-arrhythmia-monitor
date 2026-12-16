@@ -30,11 +30,11 @@ STAGE1_DISPLAY_NAMES: Dict[str, str] = {
     "pvc": "Possible PVC – Premature Ventricular Contraction",
     "sv_ectopic": "Possible PAC / Supraventricular Ectopic Beats",
     "other_abnormal": "Abnormal rhythm detected – specific type uncertain",
-    "noisy_signal": "Unreliable ECG – reacquire signal",
+    "noisy_signal": "Motion / Signal Artifact — Unreliable ECG (reacquire signal)",
 }
 
 UNCERTAIN_LABEL = "Unclassified – clinical review required"
-POOR_QUALITY_LABEL = "Unreliable ECG – reacquire signal"
+POOR_QUALITY_LABEL = "Motion / Signal Artifact — Unreliable ECG (reacquire signal)"
 UNCERTAIN_ABNORMAL_LABEL = "Abnormal rhythm detected – specific type uncertain"
 
 STAGE2_TARGETS: List[str] = [

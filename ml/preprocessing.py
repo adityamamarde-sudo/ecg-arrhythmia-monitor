@@ -250,11 +250,24 @@ def compute_sqi(
         reasons.append(f"High-frequency EMG/motion noise ({hf_ratio:.2f})")
 
     # Extreme impulsive spike check (e.g. electrode tap / disconnection transient)
-    abs_norm = np.abs(filt - np.median(filt)) / max(float(np.percentile(np.abs(filt - np.median(filt)), 75)) * 1.4826, 1e-6)
+    med_f = float(np.median(filt))
+    mad_f = max(float(np.percentile(np.abs(filt - med_f), 75)) * 1.4826, 1e-6)
+    abs_norm = np.abs(filt - med_f) / mad_f
     extreme_spike_ratio = float(np.mean(abs_norm > 25.0))
     if extreme_spike_ratio > 0.03:
         score -= 0.25
         reasons.append(f"Impulsive motion artifacts ({extreme_spike_ratio:.1%} extreme samples)")
+
+    # Continuous mid-band oscillation / EMG / aliased hum check (e.g. ~10-25 Hz noise)
+    # Normal QRS complexes have sharp high crest ratio; VT has low ZCR (<5 Hz), unlike >=7.5 Hz buzz.
+    mad_med = max(float(np.median(np.abs(filt - med_f))) * 1.4826, 1e-6)
+    crest_ratio = float(np.percentile(np.abs(filt - med_f), 98)) / mad_med
+    zcr_hz = float(np.mean(np.diff(np.signbit(filt - med_f)))) * (float(fs) / 2.0)
+    if crest_ratio < 2.6 and zcr_hz >= 7.5:
+        score -= 0.60
+        reasons.append(
+            f"Continuous mid-band baseline interference / EMG ({zcr_hz:.1f} Hz, crest {crest_ratio:.2f})"
+        )
 
     # Plausible QRS rate check (not pure 50/60Hz sinusoid or zero-beat flatline)
     # Count local peaks above 45% of 98th percentile amplitude
@@ -287,6 +300,8 @@ def compute_sqi(
             "hf_noise_ratio": round(hf_ratio, 4),
             "lf_drift_ratio": round(lf_ratio, 4),
             "drift_ratio": round(drift_ratio, 3),
+            "crest_ratio": round(crest_ratio, 2),
+            "zcr_hz": round(zcr_hz, 2),
             "candidate_peak_bpm": round(peak_rate_bpm, 1),
         },
     )

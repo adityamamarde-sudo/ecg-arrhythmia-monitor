@@ -220,6 +220,8 @@ class ModelInferenceEngine:
         pred_key = res["predicted_class"]
         if not sqi.is_acceptable:
             display_name = POOR_QUALITY_LABEL
+        elif pred_key == "normal_rhythm" and res.get("motion_artifact_detected"):
+            display_name = "Pattern consistent with normal sinus rhythm (with motion artifact)"
         else:
             display_name = STAGE1_DISPLAY_NAMES.get(pred_key, pred_key)
 

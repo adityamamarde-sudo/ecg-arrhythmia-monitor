@@ -1,12 +1,13 @@
 {
-  "generated_at_utc": "2026-12-06T17:16:14.076114+00:00",
+  "generated_at_utc": "2026-12-15T08:12:08.043860+00:00",
   "status": "validated",
   "model_version": "stage1_v1",
   "recordings_dir": "C:\\Users\\DELL\\.gemini\\antigravity\\scratch\\ecg-arrhythmia-monitor\\data\\ad8232_recordings",
-  "recording_count": 15,
+  "recording_count": 17,
   "overall_prediction_counts": {
-    "normal_rhythm": 116,
-    "Unclassified \u2013 clinical review required": 49
+    "normal_rhythm": 149,
+    "Unclassified \u2013 clinical review required": 13,
+    "noisy_signal": 17
   },
   "per_recording": [
     {
@@ -45,10 +46,11 @@
       "total_windows": 11,
       "mean_sqi": 1.0,
       "mean_hr_bpm": 84.4,
-      "uncertain_windows": 6,
+      "uncertain_windows": 1,
       "prediction_counts": {
-        "Unclassified \u2013 clinical review required": 6,
-        "normal_rhythm": 5
+        "Unclassified \u2013 clinical review required": 1,
+        "noisy_signal": 1,
+        "normal_rhythm": 9
       },
       "ground_truth_label": null
     },
@@ -60,10 +62,10 @@
       "total_windows": 11,
       "mean_sqi": 1.0,
       "mean_hr_bpm": 103.7,
-      "uncertain_windows": 8,
+      "uncertain_windows": 4,
       "prediction_counts": {
-        "Unclassified \u2013 clinical review required": 8,
-        "normal_rhythm": 3
+        "Unclassified \u2013 clinical review required": 4,
+        "normal_rhythm": 7
       },
       "ground_truth_label": null
     },
@@ -89,10 +91,10 @@
       "total_windows": 11,
       "mean_sqi": 1.0,
       "mean_hr_bpm": 81.6,
-      "uncertain_windows": 3,
+      "uncertain_windows": 1,
       "prediction_counts": {
-        "normal_rhythm": 8,
-        "Unclassified \u2013 clinical review required": 3
+        "normal_rhythm": 10,
+        "Unclassified \u2013 clinical review required": 1
       },
       "ground_truth_label": null
     },
@@ -119,10 +121,11 @@
       "total_windows": 11,
       "mean_sqi": 1.0,
       "mean_hr_bpm": 73.3,
-      "uncertain_windows": 7,
+      "uncertain_windows": 4,
       "prediction_counts": {
-        "Unclassified \u2013 clinical review required": 7,
-        "normal_rhythm": 4
+        "noisy_signal": 2,
+        "normal_rhythm": 5,
+        "Unclassified \u2013 clinical review required": 4
       },
       "ground_truth_label": null
     },
@@ -134,10 +137,10 @@
       "total_windows": 11,
       "mean_sqi": 1.0,
       "mean_hr_bpm": 73.7,
-      "uncertain_windows": 5,
+      "uncertain_windows": 0,
       "prediction_counts": {
-        "Unclassified \u2013 clinical review required": 5,
-        "normal_rhythm": 6
+        "noisy_signal": 4,
+        "normal_rhythm": 7
       },
       "ground_truth_label": null
     },
@@ -149,10 +152,10 @@
       "total_windows": 11,
       "mean_sqi": 1.0,
       "mean_hr_bpm": 80.5,
-      "uncertain_windows": 6,
+      "uncertain_windows": 0,
       "prediction_counts": {
-        "normal_rhythm": 5,
-        "Unclassified \u2013 clinical review required": 6
+        "normal_rhythm": 10,
+        "noisy_signal": 1
       },
       "ground_truth_label": null
     },
@@ -164,10 +167,11 @@
       "total_windows": 11,
       "mean_sqi": 1.0,
       "mean_hr_bpm": 81.1,
-      "uncertain_windows": 4,
+      "uncertain_windows": 1,
       "prediction_counts": {
-        "Unclassified \u2013 clinical review required": 4,
-        "normal_rhythm": 7
+        "normal_rhythm": 9,
+        "noisy_signal": 1,
+        "Unclassified \u2013 clinical review required": 1
       },
       "ground_truth_label": null
     },
@@ -179,10 +183,10 @@
       "total_windows": 11,
       "mean_sqi": 1.0,
       "mean_hr_bpm": 84.5,
-      "uncertain_windows": 4,
+      "uncertain_windows": 0,
       "prediction_counts": {
-        "normal_rhythm": 7,
-        "Unclassified \u2013 clinical review required": 4
+        "normal_rhythm": 10,
+        "noisy_signal": 1
       },
       "ground_truth_label": null
     },
@@ -209,10 +213,9 @@
       "total_windows": 11,
       "mean_sqi": 1.0,
       "mean_hr_bpm": 71.2,
-      "uncertain_windows": 2,
+      "uncertain_windows": 0,
       "prediction_counts": {
-        "normal_rhythm": 9,
-        "Unclassified \u2013 clinical review required": 2
+        "normal_rhythm": 11
       },
       "ground_truth_label": null
     },
@@ -224,10 +227,40 @@
       "total_windows": 11,
       "mean_sqi": 1.0,
       "mean_hr_bpm": 70.0,
-      "uncertain_windows": 2,
+      "uncertain_windows": 0,
       "prediction_counts": {
-        "normal_rhythm": 9,
-        "Unclassified \u2013 clinical review required": 2
+        "normal_rhythm": 10,
+        "noisy_signal": 1
+      },
+      "ground_truth_label": null
+    },
+    {
+      "file": "ad8232_capture_20261215_072045.csv",
+      "orig_fs_hz": 250.0,
+      "units": "adc_12bit",
+      "lead_config": "AD8232 Chest Single-Lead (RA/LA/LL)",
+      "total_windows": 6,
+      "mean_sqi": 1.0,
+      "mean_hr_bpm": 99.2,
+      "uncertain_windows": 0,
+      "prediction_counts": {
+        "normal_rhythm": 4,
+        "noisy_signal": 2
+      },
+      "ground_truth_label": null
+    },
+    {
+      "file": "ad8232_capture_20261215_072049.csv",
+      "orig_fs_hz": 250.0,
+      "units": "adc_12bit",
+      "lead_config": "AD8232 Chest Single-Lead (RA/LA/LL)",
+      "total_windows": 8,
+      "mean_sqi": 0.85,
+      "mean_hr_bpm": 99.2,
+      "uncertain_windows": 0,
+      "prediction_counts": {
+        "normal_rhythm": 4,
+        "noisy_signal": 4
       },
       "ground_truth_label": null
     }

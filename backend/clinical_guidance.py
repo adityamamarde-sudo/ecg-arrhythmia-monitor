@@ -151,7 +151,7 @@ CONDITION_GUIDANCE: Dict[str, Dict[str, Any]] = {
         "sources": [SOURCES_AHA_ECG, SOURCES_AHA_ARRHYTHMIA],
     },
     "noisy_signal": {
-        "title": "Unreliable ECG – reacquire signal",
+        "title": "Motion / Signal Artifact — Unreliable ECG (reacquire signal)",
         "what_it_is": "The captured ECG window contains excessive noise, motion artifact, saturation, or lead-off interference.",
         "electrical_mechanism": "Non-cardiac electrical interference or poor electrode contact masks the underlying cardiac waveform.",
         "common_ecg_characteristics": "Baseline drift, high-frequency muscle/EMG noise, flatline, or rail clipping.",
